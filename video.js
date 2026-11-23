@@ -5452,7 +5452,10 @@
         pulse = 1 + 0.04 * Math.sin(st * 6),
         y = L.y0 + L.blockH - L.lh * 0.4 + 90;
       ctx.save();
-      ctx.translate(W / 2, Math.min(y, H - 260));
+      ctx.translate(
+        W / 2,
+        fx.graphic === "scene" ? H - 150 : Math.min(y, H - 260),
+      );
       ctx.scale(e * pulse, e * pulse);
       ctx.font = `800 40px ${FONT}`;
       const label = `Comment “${s.keyword}”`,
