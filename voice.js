@@ -185,11 +185,20 @@
     async session() {
       try {
         let r;
-        if (Helper.hosted) {
-          r = await fetch("/api/verba/session", { method: "POST" });
-          if (!r.ok) throw new Error("HTTP " + r.status);
-          r = await r.json();
-        } else r = await Helper.call("/api/verba/session", { method: "POST" });
+        for (let tryN = 0; ; tryN++) {
+          try {
+            if (Helper.hosted) {
+              r = await fetch("/api/verba/session", { method: "POST" });
+              if (!r.ok) throw new Error("HTTP " + r.status);
+              r = await r.json();
+            } else
+              r = await Helper.call("/api/verba/session", { method: "POST" });
+            break;
+          } catch (e) {
+            if (tryN >= 1) throw e; // one quiet retry: the relay can be cold
+            await new Promise((x) => setTimeout(x, 600));
+          }
+        }
         if (!r || !r.id) throw new Error("no session");
         return r.id;
       } catch (e) {
