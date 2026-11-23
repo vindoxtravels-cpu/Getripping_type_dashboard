@@ -239,7 +239,7 @@
     layout: "center",
     mark: "pill",
     annot: "none",
-    graphic: "none",
+    graphic: "auto",
     sfx: false,
     alternate: false,
     clipfit: "crop",
@@ -360,7 +360,7 @@
     layout: "center",
     mark: "pill",
     annot: "none",
-    graphic: "none",
+    graphic: "auto",
     sfx: false,
     alternate: false,
     clipfit: "crop",
@@ -742,6 +742,9 @@
       });
     }
     const handle = o.handle || "yourbrand";
+    scenes.forEach((s) => {
+      if (fx.graphic === "auto" && !s.clip) graphicOf(s);
+    });
     scenes.push({
       type: "outro",
       text: `Follow @${handle}`,
@@ -752,6 +755,7 @@
     });
     let t = 0,
       bodyN = 0;
+    if (fx.graphic === "auto") graphicOf(scenes[scenes.length - 1]);
     scenes.forEach((s, i) => {
       s.index = i;
       s.start = t;
@@ -788,12 +792,18 @@
   function layout(ctx, s) {
     if (s.layout) return s.layout;
     const maxW = TOP_LAYOUT ? W - 150 : BOTTOM_LAYOUT ? W - 90 : W - 130,
-      maxH = TOP_LAYOUT ? 330 : BOTTOM_LAYOUT ? 300 : s.motif ? 620 : 800,
+      maxH = TOP_LAYOUT
+        ? 330
+        : BOTTOM_LAYOUT
+          ? 300
+          : s.motif || s.gfx
+            ? 620
+            : 800,
       cy = TOP_LAYOUT
         ? 300
         : BOTTOM_LAYOUT
           ? H * 0.8
-          : s.motif || HAS_LOOK
+          : s.motif || s.gfx || HAS_LOOK
             ? H * 0.58
             : H * 0.46;
     let size = TOP_LAYOUT
@@ -2567,9 +2577,17 @@
     let g = null;
     if (s.type === "outro") g = { kind: "end" };
     else {
-      const m = t.match(NUM_RE),
-        val = m ? parseFloat(m[2].replace(/,/g, "")) : NaN,
-        strong = m && (m[1] || m[3] || val >= 10);
+      let m = null,
+        val = NaN;
+      for (const mm of t.matchAll(new RegExp(NUM_RE.source, "g"))) {
+        const v = parseFloat(mm[2].replace(/,/g, ""));
+        if (mm[1] || mm[3] || (v >= 10 && !(v >= 1900 && v <= 2100))) {
+          m = mm;
+          val = v;
+          break;
+        }
+      }
+      const strong = !!m;
       const cmp = t.split(
         /\b(?:vs\.?|versus|instead of|rather than|compared to|but)\b/i,
       );
@@ -2628,8 +2646,8 @@
     if (!g) return;
     const cx = W / 2,
       big = TOP_LAYOUT,
-      cy = big ? H * 0.62 : H * 0.27,
-      k = big ? 1 : 0.5,
+      cy = big ? H * 0.62 : H * 0.25,
+      k = big ? 1 : 0.55,
       e = easeOutCubic(clamp(stx / 0.7)),
       fg = th.fg;
     ctx.save();
@@ -2940,7 +2958,7 @@
   /** The shape-morph scene change: a disc of accent colour that fills the frame, then shrinks into the graphic. */
   function drawMorphIn(ctx, p, s, stx, th) {
     if (stx >= 0.6) return;
-    const cy = TOP_LAYOUT ? H * 0.62 : H * 0.27,
+    const cy = TOP_LAYOUT ? H * 0.62 : H * 0.25,
       k = easeOutCubic(clamp(stx / 0.6)),
       r = 1150 * (1 - k) + 0;
     ctx.save();
@@ -3475,7 +3493,8 @@
     ctx.translate(-W / 2 + tx, -H / 2 + ty);
     if (!(s.clip && fx.clips !== false && drawClip(ctx, s, st, fx.clipfit)))
       drawBg(ctx, p, ta, s);
-    if (!TOP_LAYOUT && !s.clip) drawLook(ctx, p, t, s); // the templates' centrepieces would sit on top of a top caption
+    if (!TOP_LAYOUT && !s.clip && !(fx.graphic === "auto" && s.gfx))
+      drawLook(ctx, p, t, s); // the templates' centrepieces would sit on top of a top caption
     if (fx.transition === "ring" && stx < 0.7) {
       const k = easeOutCubic(stx / 0.7);
       ctx.strokeStyle = rgba(th.ac, 0.5 * (1 - k));
@@ -3488,7 +3507,15 @@
     drawParticles(ctx, p, ta, stx);
     const gfx = fx.graphic === "auto" && !s.clip && graphicOf(s);
     if (fx.transition === "morph") drawMorphIn(ctx, p, s, stx, th);
-    if (gfx) drawGraphic(ctx, p, s, ta, stx, th);
+    if (gfx) {
+      ctx.save();
+      try {
+        drawGraphic(ctx, p, s, ta, stx, th);
+      } catch (e) {
+        /* a bad frame must not stop the video */
+      }
+      ctx.restore();
+    }
     if (s.motif && !th.look && !s.clip && !gfx)
       drawMotif(
         ctx,
@@ -4083,7 +4110,12 @@
     const t0 = performance.now();
     const loop = () => {
       if (!alive) return;
-      draw(ctx, p, ((performance.now() - t0) / 1000) % (p.duration + 0.6));
+      try {
+        draw(ctx, p, ((performance.now() - t0) / 1000) % (p.duration + 0.6));
+      } catch (e) {
+        if (!loop.warned) console.error("Preview frame failed:", e);
+        loop.warned = true;
+      }
       raf = requestAnimationFrame(loop);
     };
     loop();
