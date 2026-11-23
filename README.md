@@ -270,3 +270,5 @@ Research on the reference landing page is on the [`rea-output` branch](../../tre
 ## Motion graphics
 
 Pick **Motion graphics** under "What kind of video?". Each script line gets a Remotion-style graphic built from its own words: a counting number inside a ring (`$10,000`, `50%`), a rising bar chart, a versus comparison, numbered steps, or a morphing shape. Scene changes are a disc of colour that shrinks into the next graphic, captions rise from blurred to sharp, and light and dark alternate. The rules come from the Motion Design skill (`style-rules.md`): subject dead centre, something always moving, fast then slow. The **Motion graphics** switch in the effects panel turns it on for any style, and the AI director can choose it.
+
+The Motion graphics style also adopts the skill's sound rules: a **Sound design** switch adds cues timed from the same scene timings as the picture (soft pops on shape morphs, rising tonal clicks on counters, bars and steps, whooshes only for movement), and the last scene settles into a centred end card.

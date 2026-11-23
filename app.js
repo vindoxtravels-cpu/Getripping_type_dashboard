@@ -1796,6 +1796,7 @@
       "mark: how emphasised words are marked: pill (highlight), underline, circle (key term), strike (something wrong or a myth), stamp (proof, warning), tag (label).",
       "annot: reticle, radar and marks add annotation graphics for analysis or investigation topics; none otherwise.",
       "graphic: auto builds an animated graphic from each line (a counting number with a ring, a rising bar chart, a versus comparison, numbered steps, or a morphing shape), best with layout top and transition morph; none otherwise.",
+      "Motion graphics rules (from the Motion Design skill): every scene should transform into the next (use transition morph, not dissolves); keep the subject dead centre; something always moves; fast first, then slow; one idea per scene; short sentence-case captions; light and dark alternating helps. Switch sfx (sound design) on for these: soft pops on scene changes, tonal clicks on steps and counters, whooshes only for movement.",
       "orbit: chips (flags or icons) circling the scene icon, good when countries or tools are listed.",
       "look: a whole-picture style (dither, halftone, riso, pixel, thermal, duotone, xray); none keeps it clean. Avoid it for readable explainers.",
       "transition: ring, zoom, slide, flash, glitch, wipe, spin, blinds, iris, whip, burn, pixels. Use one that fits the energy; whip and pixels suit fast comedy and explainers.",

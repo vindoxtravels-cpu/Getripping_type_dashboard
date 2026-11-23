@@ -240,6 +240,7 @@
     mark: "pill",
     annot: "none",
     graphic: "none",
+    sfx: false,
     alternate: false,
     clipfit: "crop",
     outline: false,
@@ -338,6 +339,7 @@
     ["vhs", "VHS tape"],
     ["scratch", "Film scratches"],
     ["alternate", "Alternate light and dark"],
+    ["sfx", "Sound design"],
     ["outline", "Text outline"],
     ["clips", "Use my clips"],
   ];
@@ -359,6 +361,7 @@
     mark: "pill",
     annot: "none",
     graphic: "none",
+    sfx: false,
     alternate: false,
     clipfit: "crop",
     outline: false,
@@ -496,6 +499,7 @@
       particles: "none",
       mark: "underline",
       graphic: "auto",
+      sfx: true,
       alternate: true,
     }),
     "Annotated explainer": Object.assign({}, OFF, {
@@ -2561,7 +2565,8 @@
     if (s.gfx !== undefined) return s.gfx;
     const t = s.text;
     let g = null;
-    if (s.type !== "outro") {
+    if (s.type === "outro") g = { kind: "end" };
+    else {
       const m = t.match(NUM_RE),
         val = m ? parseFloat(m[2].replace(/,/g, "")) : NaN,
         strong = m && (m[1] || m[3] || val >= 10);
@@ -2855,6 +2860,34 @@
         gText(ctx, txt, -172, 2, sz, fg, "left", 800);
         ctx.restore();
       });
+    } else if (g.kind === "end") {
+      /* end card: the shape settles into a centred disc with the account's initial, a ring pulsing out from it */
+      const pulse = (ta * 0.9) % 1,
+        m2 = easeOutCubic(clamp(stx / 0.8)),
+        rad = 120 * (1 - 0.0 * m2);
+      ctx.strokeStyle = rgba(th.ac, 0.45 * (1 - pulse));
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad + pulse * 130, 0, 6.3);
+      ctx.stroke();
+      const gr = ctx.createLinearGradient(-rad, -rad, rad, rad);
+      gr.addColorStop(0, th.ac);
+      gr.addColorStop(1, th.ac2);
+      ctx.fillStyle = gr;
+      rr(ctx, -rad, -rad, 2 * rad, 2 * rad, rad * (1 - 0.55 * (1 - m2)));
+      ctx.fill();
+      const ini =
+        (p.handle || "@").replace(/^@/, "").charAt(0).toUpperCase() || "@";
+      gText(
+        ctx,
+        ini,
+        0,
+        4,
+        120,
+        lum(th.ac) > 0.62 ? "#111" : "#fff",
+        "center",
+        900,
+      );
     } else {
       /* flow: one shape that keeps morphing between a circle and a rounded square, with a ring and satellites */
       const size = 250 * (0.9 + 0.1 * e),
@@ -4062,6 +4095,115 @@
     };
   }
 
+  /* ---------- sound design (from the Motion Design skill's sound rules) ----------
+   * Cues come from the same timings that drive the animation, so sound and picture always agree. Whooshes only for
+   * movement; a shape-morph or a cut gets a soft pop; a rising tonal click lands on each step; subtle, never repeated
+   * identically (pitch and level vary). */
+  function cuesOf(p) {
+    const out = [],
+      gfxOn = p.fx.graphic === "auto",
+      move = ["slide", "whip", "spin", "zoom"].includes(p.fx.transition);
+    p.scenes.forEach((s, si) => {
+      const t0 = s.start,
+        v = 0.9 + 0.2 * rnd(p.seed + si);
+      if (si > 0) {
+        if (move) out.push({ t: t0, kind: "whoosh", g: 0.05 });
+        else out.push({ t: t0, kind: "pop", f: 300 * v, g: 0.22 });
+      }
+      const g = gfxOn && graphicOf(s);
+      if (!g) {
+        if (s.type === "outro") out.push({ t: t0 + 0.1, kind: "hit", g: 0.3 });
+        return;
+      }
+      if (g.kind === "stat") {
+        for (let i = 0; i < 9; i++)
+          out.push({
+            t: t0 + 0.1 + i * 0.12,
+            kind: "click",
+            f: 520 * Math.pow(1.09, i),
+            g: 0.1,
+          });
+        out.push({ t: t0 + 1.35, kind: "hit", g: 0.3 });
+      } else if (g.kind === "bars") {
+        for (let i = 0; i < 5; i++)
+          out.push({
+            t: t0 + 0.2 + i * 0.14,
+            kind: "click",
+            f: 480 * Math.pow(1.122, i),
+            g: 0.14,
+          });
+        out.push({ t: t0 + 1.2, kind: "pop", f: 520, g: 0.18 });
+      } else if (g.kind === "compare") {
+        out.push({ t: t0 + 0.3, kind: "pop", f: 380 * v, g: 0.22 });
+        out.push({ t: t0 + 0.55, kind: "click", f: 700, g: 0.14 });
+        out.push({ t: t0 + 0.7, kind: "click", f: 940, g: 0.14 });
+      } else if (g.kind === "steps") {
+        g.items.forEach((x, i) =>
+          out.push({
+            t: t0 + 0.15 + i * 0.3,
+            kind: "click",
+            f: 520 * Math.pow(1.19, i),
+            g: 0.16,
+          }),
+        );
+      } else out.push({ t: t0 + 0.2, kind: "hit", g: 0.2 });
+    });
+    return out.filter((c) => c.t < p.duration);
+  }
+  function scheduleCues(ac, dest, p) {
+    const master = ac.createGain(),
+      now = ac.currentTime;
+    master.gain.value = 0.9;
+    master.connect(dest);
+    const nb = ac.createBuffer(
+        1,
+        Math.floor(ac.sampleRate * 0.6),
+        ac.sampleRate,
+      ),
+      d = nb.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const tone = (time, f0, f1, len, g, type) => {
+      const o = ac.createOscillator(),
+        gn = ac.createGain();
+      o.type = type || "sine";
+      o.frequency.setValueAtTime(f0, time);
+      o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), time + len);
+      gn.gain.setValueAtTime(0.0001, time);
+      gn.gain.exponentialRampToValueAtTime(g, time + 0.004);
+      gn.gain.exponentialRampToValueAtTime(0.0001, time + len);
+      o.connect(gn);
+      gn.connect(master);
+      o.start(time);
+      o.stop(time + len + 0.02);
+    };
+    cuesOf(p).forEach((c) => {
+      const t = now + c.t;
+      if (c.kind === "click") tone(t, c.f, c.f * 0.98, 0.16, c.g, "triangle");
+      else if (c.kind === "pop") tone(t, c.f, c.f * 0.35, 0.14, c.g);
+      else if (c.kind === "hit") {
+        tone(t, 130, 42, 0.5, c.g * 1.4);
+        tone(t, 880, 860, 0.12, c.g * 0.3, "triangle");
+      } else if (c.kind === "whoosh") {
+        const s = ac.createBufferSource(),
+          f = ac.createBiquadFilter(),
+          gn = ac.createGain();
+        s.buffer = nb;
+        f.type = "bandpass";
+        f.Q.value = 0.8;
+        f.frequency.setValueAtTime(500, t);
+        f.frequency.exponentialRampToValueAtTime(4200, t + 0.35);
+        gn.gain.setValueAtTime(0.0001, t);
+        gn.gain.exponentialRampToValueAtTime(c.g, t + 0.15);
+        gn.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
+        s.connect(f);
+        f.connect(gn);
+        gn.connect(master);
+        s.start(t);
+        s.stop(t + 0.45);
+      }
+    });
+  }
+
   /* ---------- synthesized background beat ---------- */
   function scheduleBeat(ac, dest, dur, vol, seed) {
     const master = ac.createGain(),
@@ -4155,7 +4297,7 @@
     let ac = null,
       dest = null,
       voice = null;
-    const wantAudio = !!o.audioBuffer || o.music !== false,
+    const wantAudio = !!o.audioBuffer || o.music !== false || !!p.fx.sfx,
       AC = window.AudioContext || window.webkitAudioContext;
     if (wantAudio && AC) {
       ac = new AC();
@@ -4220,6 +4362,7 @@
       });
     rec.start(200);
     if (voice) voice.start(); // same moment as the video clock
+    if (ac && dest && p.fx.sfx) scheduleCues(ac, dest, p);
     if (ac && dest && o.music !== false)
       scheduleBeat(ac, dest, p.duration, o.audioBuffer ? 0.05 : 0.16, p.seed);
     const loop = () => {
@@ -4263,6 +4406,7 @@
     PRESETS,
     MOTIFS,
     plan,
+    cuesOf,
     draw,
     preview,
     record,
