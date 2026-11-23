@@ -733,7 +733,7 @@
       };
     });
     if (!scenes.length) {
-      const t = sc.title || "Your idea";
+      const t = o.footage ? "" : sc.title || "Your idea"; // over your own video there is nothing to say until the captions exist
       scenes = [
         {
           type: "hook",
@@ -745,6 +745,8 @@
         },
       ];
     }
+    if (o.energies && o.energies.length === scenes.length)
+      scenes.forEach((s, i) => (s.energy = o.energies[i]));
     if (o.timings && o.timings.length === scenes.length)
       scenes.forEach((s, i) => {
         s.dur = Math.max(0.3, o.timings[i].dur);
@@ -2388,6 +2390,22 @@
     ["NL", /\bnetherlands\b|\bdutch\b|\bholland\b/i],
     ["SE", /\bsweden\b|\bswedish\b/i],
     ["CH", /\bswitzerland\b|\bswiss\b/i],
+    ["MY", /\bmalaysia(n|)\b/i],
+    ["NP", /\bnepal(i|ese|)\b/i],
+    ["PK", /\bpakistan(i|)\b/i],
+    ["LK", /\bsri lanka(n|)\b/i],
+    ["BD", /\bbangladesh(i|)\b/i],
+    ["JP", /\bjapan(ese|)\b/i],
+    ["CN", /\bchina\b|\bchinese\b/i],
+    ["KR", /\bkorea(n|)\b/i],
+    ["TH", /\bthailand\b|\bthai\b/i],
+    ["ID", /\bindonesia(n|)\b/i],
+    ["PH", /\bphilippines\b|\bfilipino\b/i],
+    ["ZA", /\bsouth africa(n|)\b/i],
+    ["BR", /\bbrazil(ian|)\b/i],
+    ["IT", /\bitaly\b|\bitalian\b/i],
+    ["ES", /\bspain\b|\bspanish\b/i],
+    ["SA", /\bsaudi\b/i],
     ["IT", /\bitaly\b|\bitalian\b/i],
     ["ES", /\bspain\b|\bspanish\b/i],
     ["JP", /\bjapan(ese)?\b/i],
@@ -3567,6 +3585,11 @@
     ["flow", "Morphing shape", "hero"],
     ["isoblocks", "3D blocks", "hero"],
     ["headline", "Big headline", "hero"],
+    ["timeline", "Timeline", "hero"],
+    ["flags", "Country flags", "hero"],
+    ["money", "Money stack", "hero"],
+    ["gauge", "Gauge", "hero"],
+    ["wordcloud", "Word cloud", "hero"],
     ["note", "Note card", "small"],
     ["check", "Check mark", "small"],
     ["chips", "Stat chips", "small"],
@@ -3577,6 +3600,9 @@
     ["quote", "Quote", "small"],
     ["tag", "Tag", "small"],
     ["postcard", "Post card", "small"],
+    ["lowerthird", "Lower third", "small"],
+    ["calendar", "Calendar", "small"],
+    ["reactions", "Reactions", "small"],
     ["props", "Style props", "bg"],
   ];
   const GFX_IDS = GFX.map((g) => g[0]);
@@ -3654,7 +3680,37 @@
       6,
     );
     const rt = cl.match(/\b([1-5](?:\.\d)?)\s*(?:\/\s*5|stars?|\u2605)/i);
+    const MONTHS =
+        /\b(january|february|march|april|may|june|july|august|september|october|november|december)\b/i,
+      years = (t.match(/\b(19|20)\d{2}\b/g) || []).slice(0, 4),
+      flags = COUNTRIES.filter(([, re]) => re.test(t))
+        .map(([iso]) => iso)
+        .filter((iso, i, a) => a.indexOf(iso) === i)
+        .slice(0, 4),
+      mon = t.match(MONTHS),
+      day = (t.match(/\b([12]?\d|3[01])\b/) || [])[1],
+      wordsAll = [
+        ...new Set(
+          ws
+            .filter((w) => w.length >= 4 && !SCENE_STOP.test(w))
+            .map((w) => w.toUpperCase()),
+        ),
+      ].slice(0, 9),
+      money =
+        (t.match(/[$\u20B9\u20AC\u00A3]\s?\d[\d,.]*\s?[kKmM]?/) || [])[0] ||
+        (/\b(money|cash|price|fee|paid|cost|salary|income|rich|earn)/i.test(t)
+          ? "MONEY"
+          : "");
     return (s.scene = {
+      years,
+      flags,
+      money,
+      words: wordsAll,
+      month: mon ? mon[1].toUpperCase().slice(0, 3) : "",
+      day: day || "",
+      period:
+        (t.match(/\b(day|week|month|year|deadline|today|tomorrow)\b/i) ||
+          [])[1] || "",
       text: t,
       headline: t
         .replace(/[.!?]+$/, "")
@@ -3748,7 +3804,13 @@
       (h !== "counter" || sc.num) &&
       (h !== "steps" || sc.items) &&
       (h !== "process" || sc.items) &&
-      (h !== "compare" || sc.compare);
+      (h !== "compare" || sc.compare) &&
+      (h !== "timeline" || sc.years.length >= 2 || sc.items) &&
+      (h !== "flags" || sc.flags.length) &&
+      (h !== "money" || sc.money) &&
+      (h !== "gauge" || sc.num || sc.rating) &&
+      (h !== "wordcloud" || sc.words.length >= 4) &&
+      (h !== "headline" || s.text.trim());
     const want = [];
     if (sc.num && sc.num.suf === "%") want.push("donut");
     if (sc.num) want.push("counter");
@@ -3757,6 +3819,14 @@
     if (sc.items && sc.items.length >= 3 && sc.process) want.push("process");
     if (sc.items) want.push("steps");
     if (sc.people) want.push("people");
+    if (sc.flags.length) want.push("flags");
+    if (sc.money) want.push("money");
+    if (sc.years.length >= 2) want.push("timeline");
+    if (sc.rating || (sc.num && sc.num.suf === "%")) want.push("gauge");
+    /* how loud and forceful the speaker is in this line (0 to 1): strong lines get the bold graphics */
+    const en = s.energy == null ? 0.5 : s.energy;
+    if (en > 0.66) want.unshift("callout", "headline", "counter");
+    else if (en < 0.33) want.push("wordcloud", "timeline", "steps");
     if (s.type === "hook") want.push("headline", "callout");
     if (
       /system|world|city|build|market|industry|syllabus|course|school|college|map|plan/i.test(
@@ -3781,6 +3851,11 @@
     if (sc.motif) prefer.push("icon");
     if (/said|says|tweet|post|wrote|reads|quote|according/i.test(s.text))
       prefer.unshift("postcard");
+    if (s.index === 0 || /my name|i am|i'm|this is|meet/i.test(s.text))
+      prefer.unshift("lowerthird");
+    if (sc.month || sc.period) prefer.push("calendar");
+    if (en > 0.6 || /love|best|great|amazing|win|fire|wow/i.test(s.text))
+      prefer.push("reactions");
     if (s.type !== "hook") prefer.push("check");
     const cand = smallPool.filter((x) => !used.includes(x)),
       rest = (cand.length >= 2 ? cand : smallPool).slice(),
@@ -4532,6 +4607,356 @@
         600,
         w - pad * 2,
       );
+    } else if (kind === "timeline") {
+      /* a line with milestones: years from the words, or the steps, or the key words */
+      const pts = (sc.years.length >= 2 ? sc.years : sc.items || sc.keys).slice(
+          0,
+          4,
+        ),
+        n = Math.max(2, pts.length),
+        x0 = x + 50,
+        x1 = x + w - 50,
+        yy = cy,
+        prog = easeOutCubic(clamp((stx - 0.1) / 1.2));
+      ctx.lineCap = "round";
+      ctx.strokeStyle = rgba("#ffffff", 0.25);
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(x0, yy);
+      ctx.lineTo(x1, yy);
+      ctx.stroke();
+      ctx.strokeStyle = th.ac;
+      ctx.beginPath();
+      ctx.moveTo(x0, yy);
+      ctx.lineTo(x0 + (x1 - x0) * prog, yy);
+      ctx.stroke();
+      pts.forEach((lab, i2) => {
+        const px = x0 + ((x1 - x0) * i2) / Math.max(1, pts.length - 1),
+          on2 = prog >= i2 / Math.max(1, pts.length - 1) - 0.001,
+          up = i2 % 2 === 0;
+        ctx.fillStyle = on2 ? th.ac : "#6b7280";
+        ctx.beginPath();
+        ctx.arc(px, yy, on2 ? 15 : 11, 0, 6.3);
+        ctx.fill();
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        const txt = String(lab).toUpperCase().slice(0, 14),
+          sz = Math.min(
+            34,
+            ((x1 - x0) / (n * 0.62 * Math.max(4, txt.length))) * 6,
+          );
+        ctx.font = `900 ${Math.max(18, sz)}px ${sk.font}`;
+        const tw = ctx.measureText(txt).width + 24;
+        ctx.save();
+        ctx.globalAlpha *= on2 ? 1 : 0.35;
+        ctx.fillStyle = "rgba(0,0,0,.55)";
+        rr(ctx, px - tw / 2, yy + (up ? -68 : 28), tw, 44, 12);
+        ctx.fill();
+        sText(
+          ctx,
+          txt,
+          px,
+          yy + (up ? -46 : 50),
+          Math.max(18, sz),
+          "#fff",
+          "center",
+          sk.font,
+          900,
+          tw,
+        );
+        ctx.restore();
+      });
+    } else if (kind === "flags") {
+      const fl = sc.flags.length ? sc.flags : ["IN"],
+        n = fl.length,
+        d = Math.min(h * 0.62, (w - 40) / n - 24, 150);
+      fl.forEach((iso, i2) => {
+        const px = cx + (i2 - (n - 1) / 2) * (d + 28),
+          e2 = easeOutBack(clamp((stx - 0.1 - i2 * 0.18) / 0.5)),
+          bob = Math.sin(ta * 1.5 + i2) * 5;
+        ctx.save();
+        ctx.translate(px, cy + bob);
+        ctx.scale(Math.max(0.01, e2), Math.max(0.01, e2));
+        ctx.shadowColor = "rgba(0,0,0,.35)";
+        ctx.shadowBlur = 18;
+        ctx.fillStyle = "#fff";
+        ctx.beginPath();
+        ctx.arc(0, 0, d / 2, 0, 6.3);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.font = `${Math.round(d * 0.62)}px ${FONT}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#000";
+        ctx.fillText(flagOf(iso), 0, 3);
+        ctx.restore();
+        sText(
+          ctx,
+          iso,
+          px,
+          cy + d / 2 + 26,
+          24,
+          "#fff",
+          "center",
+          sk.font,
+          900,
+        );
+      });
+    } else if (kind === "money") {
+      /* stacks of coins growing, with the amount said in the line */
+      const stacks = 4,
+        cw = Math.min(70, (w - 80) / (stacks + 1)),
+        base = y + h * 0.78;
+      for (let i2 = 0; i2 < stacks; i2++) {
+        const cxx = x + w * 0.2 + (i2 * (w * 0.6)) / (stacks - 1),
+          cnt = Math.round(
+            (2 + i2 * 2) * easeOutCubic(clamp((stx - 0.1 - i2 * 0.15) / 0.7)),
+          );
+        for (let k2 = 0; k2 < cnt; k2++) {
+          const cyy = base - k2 * 11 + Math.sin(ta * 2 + i2) * 1.5;
+          const g2 = ctx.createLinearGradient(cxx - cw / 2, 0, cxx + cw / 2, 0);
+          g2.addColorStop(0, "#b8860b");
+          g2.addColorStop(0.5, "#ffd54a");
+          g2.addColorStop(1, "#b8860b");
+          ctx.fillStyle = g2;
+          ctx.beginPath();
+          ctx.ellipse(cxx, cyy, cw / 2, 9, 0, 0, 6.3);
+          ctx.fill();
+          ctx.fillStyle = "#e0a800";
+          ctx.fillRect(cxx - cw / 2, cyy, cw, 11);
+          ctx.beginPath();
+          ctx.ellipse(cxx, cyy + 11, cw / 2, 9, 0, 0, Math.PI);
+          ctx.fill();
+        }
+      }
+      const amt = sc.money === "MONEY" ? "" : sc.money;
+      if (amt) {
+        ctx.save();
+        ctx.fillStyle = "rgba(0,0,0,.55)";
+        const aw = Math.min(w - 40, 260);
+        rr(ctx, cx - aw / 2, y + 4, aw, 62, 16);
+        ctx.fill();
+        sText(
+          ctx,
+          amt.toUpperCase(),
+          cx,
+          y + 36,
+          44,
+          "#ffd54a",
+          "center",
+          sk.font,
+          900,
+          aw - 24,
+        );
+        ctx.restore();
+      }
+    } else if (kind === "gauge") {
+      surf(ctx, id, x, y, w, h, sk.note, th, seed);
+      const R = Math.min(w * 0.38, h * 0.62),
+        gx = cx,
+        gy = y + h * 0.72,
+        val = sc.rating
+          ? sc.rating / 5
+          : sc.num
+            ? sc.num.suf === "%"
+              ? sc.num.frac
+              : 0.7
+            : 0.7,
+        pr = easeOutCubic(clamp((stx - 0.2) / 1.1)) * val;
+      ctx.lineCap = "round";
+      ctx.lineWidth = R * 0.22;
+      ctx.strokeStyle = rgba(sk.ink, 0.15);
+      ctx.beginPath();
+      ctx.arc(gx, gy, R, Math.PI, 0);
+      ctx.stroke();
+      const g3 = ctx.createLinearGradient(gx - R, 0, gx + R, 0);
+      g3.addColorStop(0, "#ef4444");
+      g3.addColorStop(0.5, "#f59e0b");
+      g3.addColorStop(1, "#22c55e");
+      ctx.strokeStyle = g3;
+      ctx.beginPath();
+      ctx.arc(gx, gy, R, Math.PI, Math.PI + Math.PI * pr);
+      ctx.stroke();
+      const ang = Math.PI + Math.PI * pr;
+      ctx.strokeStyle = sk.ink;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy);
+      ctx.lineTo(gx + Math.cos(ang) * R * 0.78, gy + Math.sin(ang) * R * 0.78);
+      ctx.stroke();
+      ctx.fillStyle = sk.ink;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 11, 0, 6.3);
+      ctx.fill();
+      const lab = sc.rating
+        ? sc.rating.toFixed(1) + " / 5"
+        : sc.num
+          ? sc.num.pre + sc.num.value + sc.num.suf
+          : "";
+      if (lab)
+        sText(
+          ctx,
+          lab,
+          gx,
+          gy + R * 0.34,
+          Math.min(40, R * 0.34),
+          sk.ink,
+          "center",
+          sk.font,
+          900,
+          R * 1.6,
+        );
+    } else if (kind === "wordcloud") {
+      /* the line's own key words drifting about, the strongest one big and in colour */
+      const ws2 = sc.words.slice(0, 8),
+        cols = 3,
+        rowsN = Math.ceil(ws2.length / cols);
+      ws2.forEach((wd, i2) => {
+        const col = i2 % cols,
+          row = Math.floor(i2 / cols),
+          big = i2 === 0,
+          sz = big ? Math.min(54, h * 0.24) : Math.min(30, h * 0.14),
+          px =
+            x + ((col + 0.5) * w) / cols + Math.sin(ta * 0.9 + i2 * 1.7) * 10,
+          py = y + ((row + 0.5) * h) / rowsN + Math.cos(ta * 0.8 + i2) * 7,
+          a2 = easeOutCubic(clamp((stx - 0.1 - i2 * 0.1) / 0.5));
+        ctx.save();
+        ctx.globalAlpha *= a2;
+        ctx.font = `900 ${sz}px ${sk.font}`;
+        const tw = Math.min(w / cols - 6, ctx.measureText(wd).width + 26);
+        ctx.fillStyle = big ? th.ac : "rgba(0,0,0,.5)";
+        rr(ctx, px - tw / 2, py - sz * 0.72, tw, sz * 1.45, sz * 0.4);
+        ctx.fill();
+        sText(
+          ctx,
+          wd,
+          px,
+          py + 1,
+          sz,
+          big && lum(th.ac) > 0.62 ? "#111" : "#fff",
+          "center",
+          sk.font,
+          900,
+          tw - 14,
+        );
+        ctx.restore();
+      });
+    } else if (kind === "lowerthird") {
+      /* a TV-style name bar sliding in from the left */
+      const e2 = easeOutCubic(clamp((stx - 0.05) / 0.6)),
+        bh = Math.min(h * 0.6, 92),
+        by2 = cy - bh / 2,
+        bw = (w - 10) * e2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, by2 - 6, bw + 6, bh + 12);
+      ctx.clip();
+      ctx.fillStyle = "rgba(10,10,14,.78)";
+      rr(ctx, x, by2, w - 10, bh, 14);
+      ctx.fill();
+      ctx.fillStyle = th.ac;
+      rr(ctx, x, by2, 16, bh, 8);
+      ctx.fill();
+      sText(
+        ctx,
+        sc.handle ? "@" + sc.handle : "",
+        x + 34,
+        by2 + bh * 0.3,
+        Math.min(18, bh * 0.2),
+        rgba("#ffffff", 0.7),
+        "left",
+        sk.font,
+        800,
+        w - 60,
+      );
+      sText(
+        ctx,
+        sc.note,
+        x + 34,
+        by2 + bh * 0.68,
+        Math.min(34, bh * 0.38),
+        "#fff",
+        "left",
+        sk.font,
+        900,
+        w - 60,
+      );
+      ctx.restore();
+    } else if (kind === "calendar") {
+      const cw2 = Math.min(w * 0.8, h * 0.9),
+        ch2 = cw2 * 0.95,
+        cx0 = cx - cw2 / 2,
+        cy0 = cy - ch2 / 2,
+        e2 = easeOutBack(clamp((stx - 0.1) / 0.5));
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(Math.max(0.01, e2), Math.max(0.01, e2));
+      ctx.translate(-cx, -cy);
+      ctx.shadowColor = "rgba(0,0,0,.35)";
+      ctx.shadowBlur = 20;
+      ctx.fillStyle = "#fff";
+      rr(ctx, cx0, cy0, cw2, ch2, 18);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#ef4444";
+      ctx.beginPath();
+      ctx.moveTo(cx0, cy0 + 40);
+      ctx.lineTo(cx0, cy0 + 18);
+      ctx.quadraticCurveTo(cx0, cy0, cx0 + 18, cy0);
+      ctx.lineTo(cx0 + cw2 - 18, cy0);
+      ctx.quadraticCurveTo(cx0 + cw2, cy0, cx0 + cw2, cy0 + 18);
+      ctx.lineTo(cx0 + cw2, cy0 + 40);
+      ctx.closePath();
+      ctx.fill();
+      sText(
+        ctx,
+        sc.month ||
+          String(sc.period || "DAY")
+            .toUpperCase()
+            .slice(0, 8),
+        cx,
+        cy0 + 21,
+        Math.min(24, ch2 * 0.15),
+        "#fff",
+        "center",
+        FONT,
+        900,
+        cw2 - 20,
+      );
+      sText(
+        ctx,
+        String(sc.day || s.index + 1),
+        cx,
+        cy0 + 40 + (ch2 - 40) / 2,
+        Math.min(80, ch2 * 0.5),
+        "#111",
+        "center",
+        FONT,
+        900,
+        cw2 - 24,
+      );
+      ctx.restore();
+    } else if (kind === "reactions") {
+      /* hearts, fire and claps floating up, more of them when the speaker is loud */
+      const em = ["❤️", "🔥", "👏", "💯", "🙌"],
+        n = 5 + Math.round((s.energy == null ? 0.5 : s.energy) * 5);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (let i2 = 0; i2 < n; i2++) {
+        const ph =
+            (ta * (0.25 + rnd(seed + i2) * 0.2) + rnd(seed + i2 * 3)) % 1,
+          px =
+            x +
+            w * (0.12 + 0.76 * rnd(seed + i2 * 5)) +
+            Math.sin(ph * 9 + i2) * 12,
+          py = y + h * (1.05 - ph * 1.15);
+        ctx.save();
+        ctx.globalAlpha *= Math.min(1, ph * 6) * Math.min(1, (1 - ph) * 3);
+        ctx.font = `${Math.round(34 + rnd(seed + i2 * 7) * 26)}px ${FONT}`;
+        ctx.fillText(em[i2 % em.length], px, py);
+        ctx.restore();
+      }
     } else if (kind === "donut") {
       surf(ctx, id, x, y, w, h, sk.note, th, seed);
       const R = Math.min(w, h) * 0.3,
@@ -4867,6 +5292,7 @@
       handle = (sc.handle = p.handle),
       left = s.dur - stx,
       exit = clamp(1 - left / 0.28);
+    if (!s.text.trim()) return; // nothing said yet (captions not written): just the video
     ctx.save();
     const fmode = p.footage ? s.footMode || "full" : null;
     if (fmode === "card") {
@@ -4878,19 +5304,42 @@
       ctx.scale(k, k);
       ctx.translate(-W / 2, -490);
     } else if (fmode === "full") {
-      /* captions at the top: graphics in the lower part; at the bottom: graphics lifted; in the middle: graphics shrunk at the top */
-      const pos = p.fx.layout;
-      if (pos === "bottom") ctx.translate(0, -330);
+      /* where the graphics sit: you can pin them to the top, middle or bottom; Auto keeps them clear of the captions */
+      const gp = p.footage.gpos || "auto",
+        pos = p.fx.layout;
+      if (gp === "top") ctx.translate(0, -360);
+      else if (gp === "middle") ctx.translate(0, -130);
+      else if (gp === "bottom") ctx.translate(0, 100);
+      else if (pos === "bottom") ctx.translate(0, -330);
       else if (pos === "center") {
         ctx.translate(W / 2, 130);
         ctx.scale(0.62, 0.62);
         ctx.translate(-W / 2, -490);
       }
     }
+    if (p.footage) {
+      /* size, and a gentle swell on the lines the speaker says with force */
+      const gs = p.footage.gsize || 1,
+        en = s.energy == null ? 0.5 : s.energy,
+        sw = gs * (1 + 0.03 * en * Math.sin(ta * 2.2));
+      ctx.translate(W / 2, 770);
+      ctx.scale(sw, sw);
+      ctx.translate(-W / 2, -770);
+    }
     ctx.globalAlpha *=
       (1 - exit) *
-      (p.footage && fmode === "full"
-        ? Math.max(0.2, Math.min(1, (p.footage.opacity || 80) / 100))
+      (p.footage
+        ? Math.max(
+            0.2,
+            Math.min(
+              1,
+              p.footage.opacitySet
+                ? (p.footage.opacity || 80) / 100
+                : fmode === "full"
+                  ? 0.8
+                  : 1,
+            ),
+          )
         : 1);
     ctx.translate(0, -exit * 24);
     if (on.includes("props") && !p.footage)
@@ -5689,7 +6138,7 @@
       ctx.stroke();
     }
     drawOrbit(ctx, p, ta, stx, "back");
-    drawParticles(ctx, p, ta, stx);
+    if (!p.footage) drawParticles(ctx, p, ta, stx);
     const scene = fx.graphic === "scene" && !s.clip,
       gfx = fx.graphic === "auto" && !s.clip && graphicOf(s);
     if (fx.transition === "morph" && !foot) drawMorphIn(ctx, p, s, stx, th);

@@ -2110,6 +2110,9 @@
           duration: m.duration,
           sound: f.sound !== false,
           opacity: f.opacity || 80,
+          opacitySet: !!f.opacitySet,
+          gpos: f.gpos || "auto",
+          gsize: f.gsize || 1,
           reframe: f.reframe || "full",
           shape: f.shape || "square",
           zoom: f.zoom || 1,
@@ -2134,6 +2137,10 @@
       clips: foot ? null : clipPlanFor(sc),
       footage: foot,
       timings: caps,
+      energies:
+        caps && sc.captions.every((c) => c.energy != null)
+          ? sc.captions.map((c) => c.energy)
+          : null,
       noOutro: !!caps,
       handle: handle(),
       wps: wps(sc),
@@ -2261,7 +2268,11 @@
       type: i === 0 ? "hook" : "body",
       text: l.text,
     }));
-    sc.captions = lines.map((l) => ({ start: l.start, end: l.end }));
+    sc.captions = lines.map((l) => ({
+      start: l.start,
+      end: l.end,
+      energy: l.energy,
+    }));
     sc.dir = [];
     sc.hooks = [];
     if (!sc.capPosSet) {
@@ -2275,7 +2286,7 @@
   async function startVideoProject(file) {
     const m = await ClipStore.add(file, { footage: true });
     const sc = scriptFrom(
-      [{ type: "hook", text: "Your video" }],
+      [{ type: "hook", text: "" }],
       file.name.replace(/\.[^.]+$/, ""),
       "My video",
     );
@@ -2294,6 +2305,7 @@
     sc.style.fx.layout = "bottom";
     sc.style.fx.labels = false;
     sc.style.fx.progress = false;
+    sc.style.fx.particles = "none";
     sc.capPosSet = true;
     sc.style.fx.graphic = "scene";
     sc.style.fx.gset = RV.GFX.map((g) => g[0]);
@@ -2475,7 +2487,28 @@
           <div class="fxrow"><span>Move picture</span><span class="focus"><label>← →<input type="range" id="footFx" min="0" max="100" value="${Math.round((sc.footage.fx == null ? 0.5 : sc.footage.fx) * 100)}" ${dis}></label><label>↑ ↓<input type="range" id="footFy" min="0" max="100" value="${Math.round((sc.footage.fy == null ? 0.4 : sc.footage.fy) * 100)}" ${dis}></label></span></div>
           <p class="muted small">Card + graphics puts your video in a rounded frame low on the screen with the graphics above it. Mixed switches between that, full screen and graphics-only scenes as the script goes on. Zoom in and move the picture to keep a face in the frame.</p>
         </div>
-        <div class="fxrow"><span>Graphics opacity</span><div class="seg" id="footOp">${[100, 80, 60, 40].map((n) => `<button type="button" data-op="${n}" class="${(sc.footage.opacity || 80) === n ? "on" : ""}" ${dis}>${n}%</button>`).join("")}</div></div>
+        <div class="fxrow"><span>Graphics position</span><div class="seg" id="footPos">${[
+          ["auto", "Auto"],
+          ["top", "Top"],
+          ["middle", "Middle"],
+          ["bottom", "Bottom"],
+        ]
+          .map(
+            ([k, l]) =>
+              `<button type="button" data-gp="${k}" class="${(sc.footage.gpos || "auto") === k ? "on" : ""}" ${dis}>${l}</button>`,
+          )
+          .join("")}</div></div>
+        <div class="fxrow"><span>Graphics size</span><div class="seg" id="footSize">${[
+          [0.75, "Small"],
+          [1, "Normal"],
+          [1.15, "Large"],
+        ]
+          .map(
+            ([k, l]) =>
+              `<button type="button" data-gsz="${k}" class="${(sc.footage.gsize || 1) === k ? "on" : ""}" ${dis}>${l}</button>`,
+          )
+          .join("")}</div></div>
+        <div class="fxrow"><span>Graphics opacity</span><div class="seg" id="footOp">${[100, 80, 60, 40].map((n) => `<button type="button" data-op="${n}" class="${(sc.footage.opacitySet ? sc.footage.opacity || 80 : 0) === n ? "on" : ""}" ${dis}>${n}%</button>`).join("")}</div></div>
         <div class="fxrow"><span>Dim the video</span><div class="seg" id="footDim">${[0, 20, 35, 50].map((n) => `<button type="button" data-dim="${n}" class="${(sc.footage.scrim == null ? 20 : sc.footage.scrim) === n ? "on" : ""}" ${dis}>${n}%</button>`).join("")}</div></div>
         <div class="switches"><label class="switch"><input type="checkbox" id="footSound" ${sc.footage.sound !== false ? "checked" : ""} ${dis}><span class="knob"></span><span>Keep the video's own sound</span></label></div>
         <div class="capbox"><div class="lab">Auto captions</div>
@@ -2640,6 +2673,7 @@
         (b.onclick = () =>
           change(() => {
             sc.footage.opacity = +b.dataset.op;
+            sc.footage.opacitySet = true;
           })),
     );
     $$("#footDim [data-dim]").forEach(
@@ -2675,6 +2709,20 @@
           }
         }
       };
+    $$("#footPos [data-gp]").forEach(
+      (b) =>
+        (b.onclick = () =>
+          change(() => {
+            sc.footage.gpos = b.dataset.gp;
+          })),
+    );
+    $$("#footSize [data-gsz]").forEach(
+      (b) =>
+        (b.onclick = () =>
+          change(() => {
+            sc.footage.gsize = +b.dataset.gsz;
+          })),
+    );
     $$("#footRe [data-re]").forEach(
       (b) =>
         (b.onclick = () =>
@@ -5259,6 +5307,7 @@
       sc.cleanChrome = true;
       sc.style.fx.labels = false;
       sc.style.fx.progress = false;
+      sc.style.fx.particles = "none";
     }
     /* graphics belong to the Motion graphics format (or to ticked graphics): other templates keep their own look */
     if (sc.style && sc.style.fx && sc.style.fx.graphic === "auto")

@@ -164,6 +164,23 @@
       );
     }
     const lines = toLines(res.chunks || [], audio.length / 16000);
+    /* loudness of each line, ranked 0 to 1 against the others: used to pick bold or calm graphics */
+    const rms = lines.map((l) => {
+      const a = Math.floor(l.start * 16000),
+        b = Math.min(audio.length, Math.ceil(l.end * 16000));
+      let sum = 0,
+        n = 0;
+      for (let i = a; i < b; i += 8) {
+        sum += audio[i] * audio[i];
+        n++;
+      }
+      return n ? Math.sqrt(sum / n) : 0;
+    });
+    const sorted = [...rms].sort((x, y) => x - y);
+    lines.forEach((l, i) => {
+      l.energy =
+        sorted.length > 1 ? sorted.indexOf(rms[i]) / (sorted.length - 1) : 0.5;
+    });
     if (!lines.length)
       throw new CaptionError(
         "No speech was found in this video. If it is not English, choose the other language option.",
