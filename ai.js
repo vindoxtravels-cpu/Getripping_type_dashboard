@@ -289,7 +289,44 @@
       throw e;
     }
   }
+  /** One request; a free model that is busy, rate limited or has no provider right now is swapped for another free one. */
   async function orCall(model, system, user, max, images) {
+    try {
+      return await orCallOnce(model, system, user, max, images);
+    } catch (e) {
+      const busy =
+        [429, 404, 500, 502, 503].includes(e.status) ||
+        /empty answer/i.test(e.message || "");
+      let rows = [];
+      try {
+        rows = await orModels();
+      } catch (e2) {
+        /* no list, no alternatives */
+      }
+      const me = rows.find((m) => m.id === model),
+        free = (me && me.free) || /:free$/.test(model);
+      if (!busy || !free) throw e;
+      const alts = rows
+        .filter(
+          (m) =>
+            m.free && m.id !== model && (!images || !images.length || m.vision),
+        )
+        .slice(0, 3);
+      for (const alt of alts) {
+        try {
+          return await orCallOnce(alt.id, system, user, max, images);
+        } catch (e3) {
+          /* try the next free model */
+        }
+      }
+      throw new AIError(
+        e.message +
+          " Every free model is busy right now. Wait a minute, or pick another free model.",
+        { status: e.status },
+      );
+    }
+  }
+  async function orCallOnce(model, system, user, max, images) {
     const content =
       images && images.length
         ? [
@@ -338,7 +375,7 @@
         );
       if (res.status === 402)
         throw new AIError(
-          "You are out of OpenRouter credits. Add credits at openrouter.ai/credits.",
+          "This model needs OpenRouter credits. Pick a free model (tick Free models only), or add credits at openrouter.ai/credits.",
           { status: 402 },
         );
       if (
@@ -552,7 +589,11 @@
       });
     return (orList = rows);
   }
+  /** The model chosen for someone who has not picked one: a free one when OpenRouter offers any, so nothing is billed. */
   const pickDefaultModel = (rows) => {
+    const free = rows.filter((m) => m.free);
+    const fv = free.filter((m) => m.vision);
+    if (fv.length || free.length) return (fv[0] || free[0]).id;
     const a = rows.filter((m) => m.vendor === "anthropic" && m.vision);
     return (
       a.find((m) => /sonnet/i.test(m.id)) ||

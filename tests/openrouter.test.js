@@ -73,6 +73,13 @@ global.fetch = async (url, init = {}) => {
           architecture: { input_modalities: ["text"] },
         },
         {
+          id: "qwen/qwen-free:free",
+          name: "Qwen Free",
+          created: 110,
+          pricing: { prompt: "0", completion: "0" },
+          architecture: { input_modalities: ["text"] },
+        },
+        {
           id: "someone/unknown",
           name: "Other",
           created: 300,
@@ -135,14 +142,19 @@ const AI = window.AI;
   const models = await AI.orModels();
   check(
     "models list: only the main vendors, Claude first, with picture support noted",
-    models.length === 4 &&
+    models.length === 5 &&
       models[0].id === "anthropic/claude-sonnet-4.5" &&
       models[0].vision === true &&
       models.find((m) => m.id === "anthropic/claude-3-haiku").vision === false,
   );
   check(
-    "the default model is a Claude that can see pictures",
-    AI.pickDefaultModel(models) === "anthropic/claude-sonnet-4.5",
+    "the default model is a free one when OpenRouter offers any, so nothing is billed",
+    AI.pickDefaultModel(models) === "meta-llama/llama-free:free",
+  );
+  check(
+    "without free models the default is a Claude that can see pictures",
+    AI.pickDefaultModel(models.filter((m) => !m.free)) ===
+      "anthropic/claude-sonnet-4.5",
   );
 
   let err;
@@ -269,6 +281,38 @@ const AI = window.AI;
     "free models are marked in the list",
     (await AI.orModels()).some((m) => m.id.endsWith(":free") && m.free),
   );
+
+  /* a busy free model is swapped for another free one */
+  AI.setOrModel("meta-llama/llama-free:free");
+  let freeCalls = [];
+  const realFetch = global.fetch;
+  global.fetch = async (url, init = {}) => {
+    if (String(url).endsWith("/api/v1/chat/completions")) {
+      const m = JSON.parse(init.body).model;
+      freeCalls.push(m);
+      if (m === "meta-llama/llama-free:free")
+        return new Response(
+          JSON.stringify({ error: { message: "rate limited" } }),
+          { status: 429 },
+        );
+    }
+    return realFetch(url, init);
+  };
+  chat = { status: 200, body: { choices: [{ message: { content: "fine" } }] } };
+  let swapped = null;
+  try {
+    swapped = await AI.ask({ system: "s", user: "u" });
+  } catch (e) {
+    swapped = "ERR " + e.message;
+  }
+  global.fetch = realFetch;
+  check(
+    "a rate-limited free model falls back to another free model, never a paid one",
+    swapped === "fine" &&
+      freeCalls.join() === "meta-llama/llama-free:free,qwen/qwen-free:free",
+    JSON.stringify([swapped, freeCalls]),
+  );
+  AI.setOrModel("anthropic/claude-sonnet-4.5");
 
   chat = { status: 402, body: { error: { message: "Insufficient credits" } } };
   try {
