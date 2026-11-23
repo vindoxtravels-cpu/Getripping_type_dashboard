@@ -1,4 +1,4 @@
-# Reel Studio
+# VVISA Studio
 
 A short-video workflow in six steps: **Discover → Scripts → Studio → Calendar → Insights → Remix**.
 It imports scripts from reel links, makes real animated video files in your browser, reads real numbers from one or many Instagram accounts, and learns which styles earn more.

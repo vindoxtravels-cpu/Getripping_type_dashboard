@@ -1,4 +1,4 @@
-/* Cloudflare Worker for the deployed Reel Studio: it serves the static app and relays Composio's OAuth sign-in
+/* Cloudflare Worker for the deployed VVISA Studio: it serves the static app and relays Composio's OAuth sign-in
  * requests. Composio's sign-in server doesn't allow browsers to read its replies directly, so these two calls
  * (register this site as a public client, exchange a code for a token) go through here. The relay holds no secret and
  * no API key: it forwards a fixed set of fields to one fixed address, only for this site's own pages.
@@ -55,7 +55,7 @@ async function relay(req, url) {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        client_name: String(b.client_name || "Reel Studio").slice(0, 60),
+        client_name: String(b.client_name || "VVISA Studio").slice(0, 60),
         redirect_uris: uris,
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],

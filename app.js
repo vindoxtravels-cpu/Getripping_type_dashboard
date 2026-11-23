@@ -1,4 +1,4 @@
-/* Reel Studio: discover → script → make → schedule → insights → remix. No build step. */
+/* VVISA Studio: discover → script → make → schedule → insights → remix. No build step. */
 (() => {
   "use strict";
   const RV = window.ReelVideo,
@@ -700,6 +700,10 @@
       el.setAttribute("aria-current", i === S.stage ? "step" : "false");
     });
     $("#stageLabel").textContent = `Step ${S.stage + 1} of 6 · ${st.name}`;
+    $("#stepBar").innerHTML = STAGES.map(
+      (_, i) =>
+        `<i class="${i < S.stage ? "done" : i === S.stage ? "on" : ""}"></i>`,
+    ).join("");
     $("#stageTitle").textContent = st.title;
     $("#stageSub").textContent = st.sub;
     const nx = STAGES[S.stage + 1],

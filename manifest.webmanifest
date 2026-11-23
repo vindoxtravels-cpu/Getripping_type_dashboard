@@ -1,6 +1,6 @@
 {
-  "name": "Reel Studio",
-  "short_name": "Reels",
+  "name": "VVISA Studio",
+  "short_name": "VVISA",
   "description": "Swipe, script, produce, post, analyze and repurpose short-form videos.",
   "start_url": "./index.html",
   "display": "standalone",

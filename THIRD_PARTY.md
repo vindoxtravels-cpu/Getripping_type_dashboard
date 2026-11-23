@@ -4,7 +4,7 @@
 
 `crt.js` is adapted from `core/post/crt.js`, and the easing, spring, smooth-noise and monotone-interpolation helpers in
 `video.js` are adapted from `core/lib.js`, in **Lemo-Opuscar by Lemomo (LemoLab)**, https://github.com/lemomo-ai/lemo-opuscar.
-The changes are: wrapped as classic browser scripts and trimmed to what Reel Studio uses.
+The changes are: wrapped as classic browser scripts and trimmed to what VVISA Studio uses.
 
 Only the code (the MIT-licensed part) was used. That project's docs and style prompts are licensed CC BY-NC 4.0 and are
 **not** included here.

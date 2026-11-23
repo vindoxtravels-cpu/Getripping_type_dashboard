@@ -121,7 +121,7 @@
       "register",
       "application/json",
       JSON.stringify({
-        client_name: "Reel Studio",
+        client_name: "VVISA Studio",
         redirect_uris: [redirectUri()],
       }),
     );
@@ -338,7 +338,7 @@
         params: {
           protocolVersion: "2025-06-18",
           capabilities: {},
-          clientInfo: { name: "Reel Studio", version: "1.0" },
+          clientInfo: { name: "VVISA Studio", version: "1.0" },
         },
       },
       false,

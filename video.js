@@ -1,4 +1,4 @@
-/* Reel Studio video engine.
+/* VVISA Studio video engine.
  * One canvas renderer draws every frame, so the live preview and the recorded file always match.
  * record() captures the canvas (and an optional voice-over + synthesized beat) with MediaRecorder.
  */

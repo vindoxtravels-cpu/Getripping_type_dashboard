@@ -39,7 +39,7 @@ check("other /api paths are 404", r.status === 404);
 r = await post(
   "/api/oauth/register",
   JSON.stringify({
-    client_name: "Reel Studio",
+    client_name: "VVISA Studio",
     redirect_uris: [O + "/"],
     token_endpoint_auth_method: "client_secret_basic",
     extra: "x",

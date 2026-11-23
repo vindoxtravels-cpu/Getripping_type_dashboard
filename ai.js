@@ -307,7 +307,7 @@
         headers: {
           "content-type": "application/json",
           authorization: "Bearer " + state.orKey,
-          "X-Title": "Reel Studio",
+          "X-Title": "VVISA Studio",
         },
         body: JSON.stringify({
           model,
@@ -445,7 +445,7 @@
     u.searchParams.set("code_challenge", challenge);
     u.searchParams.set("code_challenge_method", "S256");
     u.searchParams.set("state", st);
-    u.searchParams.set("key_label", "Reel Studio");
+    u.searchParams.set("key_label", "VVISA Studio");
     location.assign(u.toString());
   }
   /** Finish a sign-in when OpenRouter sends the browser back with ?code=… Returns true if it handled one. */

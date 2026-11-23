@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts the Reel Studio helper (serves the app; enables Sign in with Claude, Edge voices and reel video analysis).
+# Starts the VVISA Studio helper (serves the app; enables Sign in with Claude, Edge voices and reel video analysis).
 #   ./bridge/start.sh            start the helper
 #   ./bridge/start.sh --speech   also install local speech-to-text (about 190 MB, one time) so reels can be transcribed
 #   ./bridge/start.sh --allow https://your-site   let your deployed site use this helper (Claude sign-in, Edge voices, ffmpeg)

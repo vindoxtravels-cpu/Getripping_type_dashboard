@@ -1,6 +1,6 @@
 /* Film looks (WebGL2): one full-frame pass that turns the finished picture into a print or screen style.
  * Modes: 1-bit ordered dither, CMYK-style halftone dots, risograph overprint, pixel mosaic, thermal camera,
- * duotone and X-ray. Written for Reel Studio; the looks are inspired by the film styles in Lemo-Opuscar
+ * duotone and X-ray. Written for VVISA Studio; the looks are inspired by the film styles in Lemo-Opuscar
  * (https://github.com/lemomo-ai/lemo-opuscar), but no code from it is used here.
  */
 (() => {

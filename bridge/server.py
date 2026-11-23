@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reel Studio local helper.
+"""VVISA Studio local helper.
 
 Serves the app on http://localhost:5174 and adds two things a web page cannot do on its own:
 
@@ -356,7 +356,7 @@ def oauth_relay(kind, raw, origin):
         uris = b.get("redirect_uris") or []
         if not uris or not all(str(u).startswith(origin + "/") for u in uris):
             raise RuntimeError("Redirect addresses must be on this site.")
-        data = json.dumps({"client_name": str(b.get("client_name", "Reel Studio"))[:60], "redirect_uris": uris,
+        data = json.dumps({"client_name": str(b.get("client_name", "VVISA Studio"))[:60], "redirect_uris": uris,
                            "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
                            "token_endpoint_auth_method": "none"}).encode()
         ctype = "application/json"
@@ -623,7 +623,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     c = find_claude()
-    print(f"\n  Reel Studio helper is running.\n\n  Open  http://localhost:{PORT}\n")
+    print(f"\n  VVISA Studio helper is running.\n\n  Open  http://localhost:{PORT}\n")
     print(f"  Claude Code : {'found' if c else 'not found (install it to use Sign in with Claude)'}")
     print(f"  Edge voices : {'ready' if edge_tts else 'missing, run ./bridge/start.sh to install'}")
     print(f"  Video frames: {'ready (ffmpeg)' if FFMPEG and FFPROBE else 'needs ffmpeg: brew install ffmpeg'}")
