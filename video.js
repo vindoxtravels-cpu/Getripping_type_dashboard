@@ -604,7 +604,8 @@
   /* ---------- helpers ---------- */
   let HAS_LOOK = false,
     TOP_LAYOUT = false,
-    BOTTOM_LAYOUT = false;
+    BOTTOM_LAYOUT = false,
+    CARD_CAP = null; // captions sitting on top of the video card: { maxW, maxH, cy }
   let FACE = ["800", FONT];
   const faceFont = (size) => `${FACE[0]} ${size}px ${FACE[1]}`;
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
@@ -697,7 +698,7 @@
   }
 
   /* ---------- plan: turn a script into timed scenes ---------- */
-  function plan(sc, o = {}) {
+  function plan0(sc, o = {}) {
     const theme = themeByName(sc.style && sc.style.theme) || THEMES[0];
     const fx = Object.assign({}, DEFAULT_FX, (sc.style && sc.style.fx) || {});
     const wps = o.wps || 2.6,
@@ -809,31 +810,70 @@
     };
   }
 
+  /** How each scene shows your own video: full screen, as a card (graphics above it), or hidden (graphics only). */
+  function footModesOf(p) {
+    const f = p.footage,
+      n = p.scenes.length,
+      gfx = p.fx.graphic === "scene";
+    const r = (f && f.reframe) || "full";
+    let prev = "";
+    return p.scenes.map((s, i) => {
+      let m = "full";
+      if (r === "card") m = "card";
+      else if (r === "mixed") {
+        const x = rnd(p.seed + i * 13 + 5);
+        if (i === 0 && n > 3 && gfx) m = "graphics";
+        else if (s.type === "outro") m = "full";
+        else if (prev === "graphics") m = x < 0.7 ? "card" : "full";
+        else if (x < 0.2 && gfx) m = "graphics";
+        else m = x < 0.65 ? "card" : "full";
+      }
+      prev = m;
+      return m;
+    });
+  }
+  function plan(sc, o = {}) {
+    const p = plan0(sc, o);
+    if (p.footage) footModesOf(p).forEach((m, i) => (p.scenes[i].footMode = m));
+    return p;
+  }
   /* ---------- text layout (cached per scene) ---------- */
   function layout(ctx, s) {
     if (s.layout) return s.layout;
-    const maxW = TOP_LAYOUT ? W - 150 : BOTTOM_LAYOUT ? W - 90 : W - 130,
-      maxH = TOP_LAYOUT
-        ? 330
-        : BOTTOM_LAYOUT
+    const maxW = CARD_CAP
+        ? CARD_CAP.maxW
+        : TOP_LAYOUT
+          ? W - 150
+          : BOTTOM_LAYOUT
+            ? W - 90
+            : W - 130,
+      maxH = CARD_CAP
+        ? CARD_CAP.maxH
+        : TOP_LAYOUT
+          ? 330
+          : BOTTOM_LAYOUT
+            ? 300
+            : s.motif || s.gfx
+              ? 620
+              : 800,
+      cy = CARD_CAP
+        ? CARD_CAP.cy
+        : TOP_LAYOUT
           ? 300
-          : s.motif || s.gfx
-            ? 620
-            : 800,
-      cy = TOP_LAYOUT
-        ? 300
-        : BOTTOM_LAYOUT
-          ? H * 0.8
-          : s.motif || s.gfx || HAS_LOOK
-            ? H * 0.58
-            : H * 0.46;
-    let size = TOP_LAYOUT
-        ? 56
-        : BOTTOM_LAYOUT
-          ? 70
-          : s.type === "hook" || s.type === "outro"
-            ? 100
-            : 84,
+          : BOTTOM_LAYOUT
+            ? H * 0.8
+            : s.motif || s.gfx || HAS_LOOK
+              ? H * 0.58
+              : H * 0.46;
+    let size = CARD_CAP
+        ? 54
+        : TOP_LAYOUT
+          ? 56
+          : BOTTOM_LAYOUT
+            ? 70
+            : s.type === "hook" || s.type === "outro"
+              ? 100
+              : 84,
       lines,
       lh,
       space;
@@ -3514,6 +3554,8 @@
     ["people", "People grid", "hero"],
     ["callout", "Big callout", "hero"],
     ["flow", "Morphing shape", "hero"],
+    ["isoblocks", "3D blocks", "hero"],
+    ["headline", "Big headline", "hero"],
     ["note", "Note card", "small"],
     ["check", "Check mark", "small"],
     ["chips", "Stat chips", "small"],
@@ -3523,6 +3565,7 @@
     ["icon", "Icon", "small"],
     ["quote", "Quote", "small"],
     ["tag", "Tag", "small"],
+    ["postcard", "Post card", "small"],
     ["props", "Style props", "bg"],
   ];
   const GFX_IDS = GFX.map((g) => g[0]);
@@ -3601,6 +3644,12 @@
     );
     const rt = cl.match(/\b([1-5](?:\.\d)?)\s*(?:\/\s*5|stars?|\u2605)/i);
     return (s.scene = {
+      text: t,
+      headline: t
+        .replace(/[.!?]+$/, "")
+        .toUpperCase()
+        .split(/\s+/)
+        .slice(0, 8),
       rating: rt
         ? Math.min(5, +rt[1])
         : /rating|review|rated|stars?|love|best|favou?rite/i.test(t)
@@ -3697,7 +3746,13 @@
     if (sc.items && sc.items.length >= 3 && sc.process) want.push("process");
     if (sc.items) want.push("steps");
     if (sc.people) want.push("people");
-    if (s.type === "hook") want.push("callout");
+    if (s.type === "hook") want.push("headline", "callout");
+    if (
+      /system|world|city|build|market|industry|syllabus|course|school|college|map|plan/i.test(
+        s.text,
+      )
+    )
+      want.push("isoblocks");
     const pool = GFX_HERO.filter(heroOk),
       fresh = (h) => !prev || prev.hero !== h,
       freshPool = pool.filter(fresh);
@@ -3713,6 +3768,8 @@
     if (sc.rating) prefer.push("stars");
     if (sc.items) prefer.push("checklist");
     if (sc.motif) prefer.push("icon");
+    if (/said|says|tweet|post|wrote|reads|quote|according/i.test(s.text))
+      prefer.unshift("postcard");
     if (s.type !== "hook") prefer.push("check");
     const cand = smallPool.filter((x) => !used.includes(x)),
       rest = (cand.length >= 2 ? cand : smallPool).slice(),
@@ -4228,6 +4285,242 @@
         );
       }
       ctx.restore();
+    } else if (kind === "isoblocks") {
+      /* isometric blocks rising from a dashed floor, with a ball rolling between them */
+      const cols = 4,
+        rowsN = 3,
+        tw = Math.min(
+          ((w * 0.92) / (cols + rowsN)) * 1.0,
+          ((h * 0.9) / (cols + rowsN)) * 2,
+        ),
+        th2 = tw / 2,
+        ox = cx - ((cols - rowsN) * tw) / 4,
+        oy = y + h * 0.3,
+        sh = (c, f) => {
+          const [r, g, b] = rgb(c);
+          return `rgb(${Math.round(r * f)},${Math.round(g * f)},${Math.round(b * f)})`;
+        },
+        base = lum(th.fg) > 0.5 ? "#d9d9d9" : "#3a3a3a";
+      const P = (i, j, z) => [
+        ox + ((i - j) * tw) / 2,
+        oy + ((i + j) * th2) / 2 - z,
+      ];
+      ctx.save();
+      ctx.strokeStyle = rgba(th.fg, 0.35);
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 7]);
+      for (let i2 = 0; i2 <= cols; i2++) {
+        const a2 = P(i2, 0, 0),
+          b2 = P(i2, rowsN, 0);
+        ctx.beginPath();
+        ctx.moveTo(a2[0], a2[1]);
+        ctx.lineTo(b2[0], b2[1]);
+        ctx.stroke();
+      }
+      for (let j2 = 0; j2 <= rowsN; j2++) {
+        const a2 = P(0, j2, 0),
+          b2 = P(cols, j2, 0);
+        ctx.beginPath();
+        ctx.moveTo(a2[0], a2[1]);
+        ctx.lineTo(b2[0], b2[1]);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      const cells = [];
+      for (let i2 = 0; i2 < cols; i2++)
+        for (let j2 = 0; j2 < rowsN; j2++) cells.push([i2, j2]);
+      cells.sort((p1, p2) => p1[0] + p1[1] - (p2[0] + p2[1]));
+      const hot = Math.floor(rnd(seed) * cells.length);
+      cells.forEach(([i2, j2], idx) => {
+        const hh =
+            th2 *
+              (0.5 + rnd(seed + i2 * 7 + j2 * 13) * 2.2) *
+              easeOutCubic(clamp((stx - 0.1 - (i2 + j2) * 0.09) / 0.7)) +
+            Math.sin(ta * 1.4 + i2 * 0.8 + j2) * 3,
+          col = idx === hot ? th.ac : base,
+          s0 = 0.86;
+        if (hh < 1) return;
+        const a2 = P(i2 + (1 - s0) / 2, j2 + (1 - s0) / 2, hh),
+          bTop = P(i2 + (1 - s0) / 2 + s0, j2 + (1 - s0) / 2, hh),
+          cTop = P(i2 + (1 - s0) / 2 + s0, j2 + (1 - s0) / 2 + s0, hh),
+          dTop = P(i2 + (1 - s0) / 2, j2 + (1 - s0) / 2 + s0, hh),
+          bBot = P(i2 + (1 - s0) / 2 + s0, j2 + (1 - s0) / 2, 0),
+          cBot = P(i2 + (1 - s0) / 2 + s0, j2 + (1 - s0) / 2 + s0, 0),
+          dBot = P(i2 + (1 - s0) / 2, j2 + (1 - s0) / 2 + s0, 0);
+        const face = (pts, c) => {
+          ctx.fillStyle = c;
+          ctx.beginPath();
+          pts.forEach((q, k2) =>
+            k2 ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]),
+          );
+          ctx.closePath();
+          ctx.fill();
+        };
+        face([dTop, cTop, cBot, dBot], sh(col, 0.62)); // left face
+        face([bTop, cTop, cBot, bBot], sh(col, 0.8)); // right face
+        face([a2, bTop, cTop, dTop], sh(col, 1)); // top face
+      });
+      /* a ball rolling along the front of the floor */
+      const bt = (ta * 0.35) % 1,
+        bp = P(bt * cols, rowsN + 0.35, 14);
+      ctx.fillStyle = "#fff";
+      ctx.shadowColor = "rgba(0,0,0,.4)";
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.arc(bp[0], bp[1], 13, 0, 6.3);
+      ctx.fill();
+      ctx.restore();
+    } else if (kind === "headline") {
+      /* a big two-line headline: the first half plain, the second half in the accent colour */
+      const ws = sc.headline,
+        e2 = easeOutCubic(clamp(stx / 0.6)),
+        lines2 = [
+          ws.slice(0, Math.ceil(ws.length / 2)).join(" "),
+          ws.slice(Math.ceil(ws.length / 2)).join(" "),
+        ].filter(Boolean),
+        fs0 = Math.min(h * 0.3, 96);
+      ctx.save();
+      lines2.forEach((ln, i2) => {
+        const sz = fitSize(ctx, ln, fs0, w - 30, 900),
+          yy = cy + (i2 - (lines2.length - 1) / 2) * sz * 1.18,
+          a2 = easeOutCubic(clamp((stx - i2 * 0.25) / 0.5));
+        ctx.globalAlpha *= a2;
+        if ("filter" in ctx && a2 < 1)
+          ctx.filter = `blur(${((1 - a2) * 12).toFixed(1)}px)`;
+        sText(
+          ctx,
+          ln,
+          cx,
+          yy + (1 - e2) * 24,
+          sz,
+          i2 === lines2.length - 1 && lines2.length > 1 ? "#ef4444" : sk.ink,
+          "center",
+          sk.font,
+          900,
+          w - 30,
+        );
+        ctx.restore();
+        ctx.save();
+      });
+      ctx.restore();
+    } else if (kind === "postcard") {
+      /* a social post: avatar, name, a tick, the line itself and a row of numbers */
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,.35)";
+      ctx.shadowBlur = 24;
+      ctx.shadowOffsetY = 10;
+      ctx.fillStyle = "#ffffff";
+      rr(ctx, x, y, w, h, 18);
+      ctx.fill();
+      ctx.restore();
+      const pad = Math.max(14, w * 0.05),
+        av = Math.min(34, h * 0.14);
+      const g3 = ctx.createLinearGradient(
+        x + pad,
+        y + pad,
+        x + pad + av * 2,
+        y + pad + av * 2,
+      );
+      g3.addColorStop(0, th.ac);
+      g3.addColorStop(1, th.ac2);
+      ctx.fillStyle = g3;
+      ctx.beginPath();
+      ctx.arc(x + pad + av, y + pad + av, av, 0, 6.3);
+      ctx.fill();
+      const hn = String(sc.handle || "yourbrand").replace(/^@/, "");
+      sText(
+        ctx,
+        hn.charAt(0).toUpperCase(),
+        x + pad + av,
+        y + pad + av + 1,
+        av * 1.1,
+        "#fff",
+        "center",
+        FONT,
+        900,
+      );
+      sText(
+        ctx,
+        hn,
+        x + pad + av * 2 + 10,
+        y + pad + av * 0.75,
+        Math.min(20, h * 0.085),
+        "#111",
+        "left",
+        FONT,
+        800,
+        w * 0.6,
+      );
+      ctx.fillStyle = "#1d9bf0";
+      ctx.beginPath();
+      ctx.arc(
+        x + pad + av * 2 + 18 + Math.min(w * 0.4, ctx.measureText(hn).width),
+        y + pad + av * 0.75,
+        7,
+        0,
+        6.3,
+      );
+      ctx.fill();
+      sText(
+        ctx,
+        "@" + hn,
+        x + pad + av * 2 + 10,
+        y + pad + av * 1.4,
+        Math.min(16, h * 0.07),
+        "#6b7280",
+        "left",
+        FONT,
+        600,
+        w * 0.6,
+      );
+      const lines3 = [];
+      let cur2 = "";
+      String(sc.text || sc.note)
+        .split(" ")
+        .forEach((wd) => {
+          if ((cur2 + " " + wd).trim().length > Math.max(18, w / 14) && cur2) {
+            lines3.push(cur2);
+            cur2 = wd;
+          } else cur2 = (cur2 + " " + wd).trim();
+        });
+      if (cur2) lines3.push(cur2);
+      const fs3 = Math.min(26, h * 0.1),
+        ty0 = y + pad + av * 2 + 18;
+      lines3
+        .slice(
+          0,
+          Math.max(2, Math.floor((h - av * 2 - pad * 3 - 28) / (fs3 * 1.25))),
+        )
+        .forEach((ln, i2) => {
+          const a3 = easeOutCubic(clamp((stx - 0.2 - i2 * 0.12) / 0.4));
+          ctx.save();
+          ctx.globalAlpha *= a3;
+          sText(
+            ctx,
+            ln,
+            x + pad,
+            ty0 + i2 * fs3 * 1.25 + fs3 * 0.5,
+            fs3,
+            "#111",
+            "left",
+            FONT,
+            600,
+            w - pad * 2,
+          );
+          ctx.restore();
+        });
+      sText(
+        ctx,
+        "♥      ↻      ➤",
+        x + pad,
+        y + h - pad * 0.9,
+        Math.min(15, h * 0.065),
+        "#6b7280",
+        "left",
+        FONT,
+        600,
+        w - pad * 2,
+      );
     } else if (kind === "donut") {
       surf(ctx, id, x, y, w, h, sk.note, th, seed);
       const R = Math.min(w, h) * 0.3,
@@ -4560,10 +4853,20 @@
       comp = composeOf(p, s),
       seed = s.index * 7 + 3,
       on = gset(p.fx),
+      handle = (sc.handle = p.handle),
       left = s.dur - stx,
       exit = clamp(1 - left / 0.28);
     ctx.save();
-    if (p.footage) {
+    const fmode = p.footage ? s.footMode || "full" : null;
+    if (fmode === "card") {
+      /* graphics in the space above the video card */
+      const c = footCard(p.footage),
+        top = 110,
+        k = Math.max(0.3, (c.y - 30 - top) / 560);
+      ctx.translate(W / 2, top);
+      ctx.scale(k, k);
+      ctx.translate(-W / 2, -490);
+    } else if (fmode === "full") {
       /* captions at the top: graphics in the lower part; at the bottom: graphics lifted; in the middle: graphics shrunk at the top */
       const pos = p.fx.layout;
       if (pos === "bottom") ctx.translate(0, -330);
@@ -4575,7 +4878,7 @@
     }
     ctx.globalAlpha *=
       (1 - exit) *
-      (p.footage
+      (p.footage && fmode === "full"
         ? Math.max(0.2, Math.min(1, (p.footage.opacity || 80) / 100))
         : 1);
     ctx.translate(0, -exit * 24);
@@ -5047,14 +5350,45 @@
     return e;
   }
   /** Draw the footage for time t. Always returns true (black while it loads). */
-  function drawFootage(ctx, p, t, fx) {
+  /** The video card: a rounded square (or tall) frame low on the screen, with the graphics above it. */
+  function footCard(f) {
+    const tall = f && f.shape === "tall",
+      w = tall ? 520 : 590,
+      h = tall ? 700 : 590;
+    return { x: (W - w) / 2, y: H - h - 110, w, h, r: 36 };
+  }
+  const FULL_RECT = { x: 0, y: 0, w: W, h: H, r: 0 };
+  /** Where the video sits (and how visible it is) in each kind of scene. */
+  function footTarget(f, mode) {
+    const c = footCard(f);
+    if (mode === "card") return { rect: c, a: 1 };
+    if (mode === "graphics")
+      return {
+        rect: {
+          x: c.x + c.w * 0.05,
+          y: c.y + c.h * 0.05,
+          w: c.w * 0.9,
+          h: c.h * 0.9,
+          r: c.r,
+        },
+        a: 0,
+      };
+    return { rect: FULL_RECT, a: 1 };
+  }
+  const lerp = (a, b, k) => a + (b - a) * k;
+  /** Draw the footage for time t. The picture glides between full screen, card and hidden at each scene change. */
+  function drawFootage(ctx, p, t, fx, s, st) {
     const f = p.footage,
       e = footEl(f),
       v = e.v,
       dur = v.duration && isFinite(v.duration) ? v.duration : f.duration || 1,
-      want = (t + (f.start || 0)) % dur;
+      want = (t + (f.start || 0)) % dur,
+      mode = (s && s.footMode) || "full",
+      prevM =
+        s && s.index > 0 ? p.scenes[s.index - 1].footMode || "full" : mode;
     e.on = true;
-    ctx.fillStyle = "#000";
+    const dark = lum(p.theme.bg) < 0.25 ? p.theme.bg : "#050505";
+    ctx.fillStyle = mode === "full" && prevM === "full" ? "#000" : dark;
     ctx.fillRect(0, 0, W, H);
     if (v.readyState < 2) {
       v.play().catch(() => {});
@@ -5068,16 +5402,64 @@
       }
     }
     if (v.paused) v.play().catch(() => {});
+    const to = footTarget(f, mode),
+      from = footTarget(f, prevM),
+      k = st < 0.5 && prevM !== mode ? easeOutCubic(st / 0.5) : 1,
+      R = {
+        x: lerp(from.rect.x, to.rect.x, k),
+        y: lerp(from.rect.y, to.rect.y, k),
+        w: lerp(from.rect.w, to.rect.w, k),
+        h: lerp(from.rect.h, to.rect.h, k),
+        r: lerp(from.rect.r, to.rect.r, k),
+      },
+      alpha = lerp(from.a, to.a, k);
+    if (alpha < 0.02) return true;
     const vw = v.videoWidth || W,
       vh = v.videoHeight || H,
-      k =
-        fx.clipfit === "full"
-          ? Math.min(W / vw, H / vh)
-          : Math.max(W / vw, H / vh);
-    ctx.drawImage(v, (W - vw * k) / 2, (H - vh * k) / 2, vw * k, vh * k);
+      zoom = f.zoom || 1,
+      contain = fx.clipfit === "full" && mode === "full" && prevM === "full",
+      sc0 = contain
+        ? Math.min(R.w / vw, R.h / vh)
+        : Math.max(R.w / vw, R.h / vh) * zoom,
+      dw = vw * sc0,
+      dh = vh * sc0;
+    /* the focus point of the picture stays where you put it as the frame grows and shrinks */
+    const fxp = f.fx == null ? 0.5 : f.fx,
+      fyp = f.fy == null ? 0.4 : f.fy;
+    const dx = contain
+        ? R.x + (R.w - dw) / 2
+        : Math.min(R.x, Math.max(R.x + R.w - dw, R.x + R.w / 2 - fxp * dw)),
+      dy = contain
+        ? R.y + (R.h - dh) / 2
+        : Math.min(R.y, Math.max(R.y + R.h - dh, R.y + R.h / 2 - fyp * dh));
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    if (R.r > 0.5 || R.w < W - 1) {
+      ctx.shadowColor = "rgba(0,0,0,.55)";
+      ctx.shadowBlur = 40;
+      ctx.fillStyle = "#000";
+      rr(ctx, R.x, R.y, R.w, R.h, R.r);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+    ctx.beginPath();
+    if (R.r > 0.5) rr(ctx, R.x, R.y, R.w, R.h, R.r);
+    else ctx.rect(R.x, R.y, R.w, R.h);
+    ctx.clip();
+    ctx.drawImage(v, dx, dy, dw, dh);
     if (f.scrim > 0) {
       ctx.fillStyle = `rgba(0,0,0,${Math.min(0.8, f.scrim / 100)})`;
-      ctx.fillRect(0, 0, W, H);
+      ctx.fillRect(R.x, R.y, R.w, R.h);
+    }
+    ctx.restore();
+    if (R.r > 0.5) {
+      ctx.save();
+      ctx.globalAlpha *= alpha;
+      ctx.strokeStyle = "rgba(255,255,255,.9)";
+      ctx.lineWidth = 5;
+      rr(ctx, R.x, R.y, R.w, R.h, R.r);
+      ctx.stroke();
+      ctx.restore();
     }
     return true;
   }
@@ -5137,6 +5519,18 @@
     const s =
       p.scenes.find((sc) => t >= sc.start && t < sc.start + sc.dur) ||
       p.scenes[p.scenes.length - 1];
+    /* over your own video: the captions follow the scene's frame (on the card, or where you put them) */
+    CARD_CAP = null;
+    const fm = p.footage ? s.footMode || "full" : null;
+    if (fm === "card") {
+      const c = footCard(p.footage);
+      TOP_LAYOUT = false;
+      BOTTOM_LAYOUT = false;
+      CARD_CAP = { maxW: c.w - 70, maxH: 220, cy: c.y + 95 };
+    } else if (fm === "graphics") {
+      TOP_LAYOUT = true;
+      BOTTOM_LAYOUT = false;
+    }
     if (fx.alternate && s.index % 2 === 1) {
       p.theme = invertTheme(p.theme);
       th = p.theme;
@@ -5229,7 +5623,7 @@
     ctx.rotate(crot + trot);
     ctx.scale(zoom * (trot ? tzoom : 1), zoom * (trot ? tzoom : 1));
     ctx.translate(-W / 2 + tx, -H / 2 + ty);
-    const foot = p.footage ? drawFootage(ctx, p, t, fx) : false;
+    const foot = p.footage ? drawFootage(ctx, p, t, fx, s, st) : false;
     if (
       !foot &&
       !(s.clip && fx.clips !== false && drawClip(ctx, s, st, fx.clipfit))
@@ -5300,6 +5694,32 @@
     s.at.forEach((a, i) => {
       if (st >= a) cur = i;
     });
+    if (CARD_CAP) {
+      th = Object.assign({}, th, { fg: "#0b0b0b", ac: "#e5372b" });
+      light = true;
+      L.lines.forEach((ln) => {
+        const first = ln.items[0],
+          last = ln.items[ln.items.length - 1];
+        if (!first) return;
+        const ba = clamp((st - s.at[first.i]) / 0.15); // a line's label appears with its first word
+        if (ba <= 0) return;
+        ctx.save();
+        ctx.globalAlpha *= ba;
+        ctx.shadowColor = "rgba(0,0,0,.35)";
+        ctx.shadowBlur = 18;
+        ctx.fillStyle = "rgba(255,255,255,.97)";
+        rr(
+          ctx,
+          first.x - 24,
+          first.y - L.size * 0.95,
+          last.x + last.ww - first.x + 48,
+          L.size * 1.32,
+          16,
+        );
+        ctx.fill();
+        ctx.restore();
+      });
+    }
     const pillTxt = lum(th.ac) > 0.62 ? "#111" : "#fff";
     L.lines.forEach((ln, li) =>
       ln.items.forEach((it) => {
@@ -5525,7 +5945,7 @@
             : emph || s.type === "outro"
               ? th.ac
               : th.fg;
-        if (fx.outline) {
+        if (fx.outline && !CARD_CAP) {
           ctx.save();
           ctx.lineJoin = "round";
           ctx.lineWidth = Math.max(6, L.size * 0.2);

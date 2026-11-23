@@ -3977,3 +3977,25 @@ html {
 .capbox .row {
   margin: 8px 0;
 }
+
+.reframe {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.focus {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.focus label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.focus input[type="range"] {
+  width: 130px;
+  accent-color: var(--violet);
+}

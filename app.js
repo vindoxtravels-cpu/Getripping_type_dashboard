@@ -1396,7 +1396,7 @@
     const sc = S.scripts.find((x) => x.id === S.vidProj && x.footage),
       m = sc && ClipStore.loaded().find((c) => c.id === sc.footage.id);
     return `<section class="panel vidcard" id="vidCard">
-    <div class="vidhead"><span class="ic">${svg("film2", 18)}</span><div><b>Edit your own video</b><p class="muted small">Add a video and the studio writes auto captions from its speech, lays see-through graphics over it and renders it. You can go straight to the Studio, no script needed.</p></div></div>
+    <div class="vidhead"><span class="ic">${svg("film2", 18)}</span><div><b>Edit your own video</b><p class="muted small">Add a video and the studio writes auto captions from its speech, reframes it into a card with graphics above it (or full screen, or graphics only, switching as it goes) and renders it. You can go straight to the Studio, no script needed.</p></div></div>
     <div class="vidactions">
       <label class="btn primary filebtn">${svg("download", 15)} Upload video<input type="file" id="vidFile" accept="video/*" hidden></label>
       <label class="btn filebtn">${svg("layers", 15)} Upload folder<input type="file" id="vidFolder" webkitdirectory multiple hidden></label>
@@ -2110,6 +2110,11 @@
           duration: m.duration,
           sound: f.sound !== false,
           opacity: f.opacity || 80,
+          reframe: f.reframe || "full",
+          shape: f.shape || "square",
+          zoom: f.zoom || 1,
+          fx: f.fx == null ? 0.5 : f.fx,
+          fy: f.fy == null ? 0.4 : f.fy,
           scrim: f.scrim == null ? 20 : f.scrim,
           name: m.name,
         }
@@ -2274,7 +2279,17 @@
       file.name.replace(/\.[^.]+$/, ""),
       "My video",
     );
-    sc.footage = { id: m.id, sound: true, opacity: 80, scrim: 20 };
+    sc.footage = {
+      id: m.id,
+      sound: true,
+      opacity: 80,
+      scrim: 20,
+      reframe: "mixed",
+      shape: "square",
+      zoom: 1,
+      fx: 0.5,
+      fy: 0.4,
+    };
     sc.style.fx.outline = true;
     sc.style.fx.layout = "bottom";
     sc.capPosSet = true;
@@ -2422,6 +2437,41 @@
         ${
           sc.footage && footMeta
             ? `<div class="footcard"><img alt="" src="${esc(footMeta.thumb || "")}"><div><b>${esc(footMeta.name)}</b><small>${mmss(footMeta.duration)} · ${footMeta.w}×${footMeta.h}${footageFor(sc) ? "" : " · loading…"}</small></div><button type="button" class="linkbtn danger" id="footClear" ${dis}>Remove</button></div>
+        <div class="reframe"><div class="lab">Reframe</div>
+          <div class="fxrow"><span>Layout</span><div class="seg" id="footRe">${[
+            ["full", "Full screen"],
+            ["card", "Card + graphics"],
+            ["mixed", "Mixed"],
+          ]
+            .map(
+              ([k, l]) =>
+                `<button type="button" data-re="${k}" class="${(sc.footage.reframe || "full") === k ? "on" : ""}" ${dis}>${l}</button>`,
+            )
+            .join("")}</div></div>
+          ${
+            (sc.footage.reframe || "full") === "full"
+              ? ""
+              : `<div class="fxrow"><span>Card shape</span><div class="seg" id="footShape">${[
+                  ["square", "Square"],
+                  ["tall", "Tall"],
+                ]
+                  .map(
+                    ([k, l]) =>
+                      `<button type="button" data-shape="${k}" class="${(sc.footage.shape || "square") === k ? "on" : ""}" ${dis}>${l}</button>`,
+                  )
+                  .join("")}</div></div>`
+          }
+          <div class="fxrow"><span>Zoom</span><div class="seg" id="footZoom">${[
+            1, 1.25, 1.5, 2,
+          ]
+            .map(
+              (n) =>
+                `<button type="button" data-zoom="${n}" class="${(sc.footage.zoom || 1) === n ? "on" : ""}" ${dis}>${Math.round(n * 100)}%</button>`,
+            )
+            .join("")}</div></div>
+          <div class="fxrow"><span>Move picture</span><span class="focus"><label>← →<input type="range" id="footFx" min="0" max="100" value="${Math.round((sc.footage.fx == null ? 0.5 : sc.footage.fx) * 100)}" ${dis}></label><label>↑ ↓<input type="range" id="footFy" min="0" max="100" value="${Math.round((sc.footage.fy == null ? 0.4 : sc.footage.fy) * 100)}" ${dis}></label></span></div>
+          <p class="muted small">Card + graphics puts your video in a rounded frame low on the screen with the graphics above it. Mixed switches between that, full screen and graphics-only scenes as the script goes on. Zoom in and move the picture to keep a face in the frame.</p>
+        </div>
         <div class="fxrow"><span>Graphics opacity</span><div class="seg" id="footOp">${[100, 80, 60, 40].map((n) => `<button type="button" data-op="${n}" class="${(sc.footage.opacity || 80) === n ? "on" : ""}" ${dis}>${n}%</button>`).join("")}</div></div>
         <div class="fxrow"><span>Dim the video</span><div class="seg" id="footDim">${[0, 20, 35, 50].map((n) => `<button type="button" data-dim="${n}" class="${(sc.footage.scrim == null ? 20 : sc.footage.scrim) === n ? "on" : ""}" ${dis}>${n}%</button>`).join("")}</div></div>
         <div class="switches"><label class="switch"><input type="checkbox" id="footSound" ${sc.footage.sound !== false ? "checked" : ""} ${dis}><span class="knob"></span><span>Keep the video's own sound</span></label></div>
@@ -2622,6 +2672,38 @@
           }
         }
       };
+    $$("#footRe [data-re]").forEach(
+      (b) =>
+        (b.onclick = () =>
+          change(() => {
+            sc.footage.reframe = b.dataset.re;
+          })),
+    );
+    $$("#footShape [data-shape]").forEach(
+      (b) =>
+        (b.onclick = () =>
+          change(() => {
+            sc.footage.shape = b.dataset.shape;
+          })),
+    );
+    $$("#footZoom [data-zoom]").forEach(
+      (b) =>
+        (b.onclick = () =>
+          change(() => {
+            sc.footage.zoom = +b.dataset.zoom;
+          })),
+    );
+    [
+      ["#footFx", "fx"],
+      ["#footFy", "fy"],
+    ].forEach(([sel, key]) => {
+      const r = $(sel);
+      if (r)
+        r.onchange = () =>
+          change(() => {
+            sc.footage[key] = +r.value / 100;
+          });
+    });
     const fs = $("#footSound");
     if (fs)
       fs.onchange = () =>
