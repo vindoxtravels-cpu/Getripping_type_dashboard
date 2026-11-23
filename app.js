@@ -2292,6 +2292,8 @@
     };
     sc.style.fx.outline = true;
     sc.style.fx.layout = "bottom";
+    sc.style.fx.labels = false;
+    sc.style.fx.progress = false;
     sc.capPosSet = true;
     sc.style.fx.graphic = "scene";
     sc.style.fx.gset = RV.GFX.map((g) => g[0]);
@@ -2317,6 +2319,7 @@
   const isGenerated = (sc) =>
     !["Blank", "My video", "none"].includes(sc.source);
   function viewProduction() {
+    stopPreviews(); // every redraw used to leave the old preview running: they piled up, fought over the video and made everything lag
     const sc0 = active();
     if (sc0.footage && !ClipStore.urlOf(sc0.footage.id))
       ClipStore.list()
@@ -5252,6 +5255,11 @@
   addEventListener("resize", moveGlider);
   S.scripts.forEach((sc) => {
     if (sc.prod.status === "running") sc.prod = defaultProd();
+    if (sc.footage && !sc.cleanChrome) {
+      sc.cleanChrome = true;
+      sc.style.fx.labels = false;
+      sc.style.fx.progress = false;
+    }
     /* graphics belong to the Motion graphics format (or to ticked graphics): other templates keep their own look */
     if (sc.style && sc.style.fx && sc.style.fx.graphic === "auto")
       sc.style.fx.graphic = sc.motion ? "scene" : "none";

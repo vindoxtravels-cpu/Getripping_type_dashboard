@@ -246,6 +246,8 @@
     mark: "pill",
     annot: "none",
     graphic: "none",
+    labels: true,
+    progress: true,
     gshuffle: 0,
     mood: "auto",
     sfx: false,
@@ -348,6 +350,8 @@
     ["vhs", "VHS tape"],
     ["scratch", "Film scratches"],
     ["alternate", "Alternate light and dark"],
+    ["labels", "Scene labels and @handle"],
+    ["progress", "Progress bar"],
     ["sfx", "Sound design"],
     ["outline", "Text outline"],
     ["clips", "Use my clips"],
@@ -370,6 +374,8 @@
     mark: "pill",
     annot: "none",
     graphic: "none",
+    labels: true,
+    progress: true,
     gshuffle: 0,
     mood: "auto",
     sfx: false,
@@ -834,7 +840,12 @@
   }
   function plan(sc, o = {}) {
     const p = plan0(sc, o);
-    if (p.footage) footModesOf(p).forEach((m, i) => (p.scenes[i].footMode = m));
+    if (p.footage) {
+      p.footage = Object.assign({}, p.footage, {
+        gfx: p.fx.graphic === "scene",
+      });
+      footModesOf(p).forEach((m, i) => (p.scenes[i].footMode = m));
+    }
     return p;
   }
   /* ---------- text layout (cached per scene) ---------- */
@@ -5355,7 +5366,13 @@
     const tall = f && f.shape === "tall",
       w = tall ? 520 : 590,
       h = tall ? 700 : 590;
-    return { x: (W - w) / 2, y: H - h - 110, w, h, r: 36 };
+    return {
+      x: (W - w) / 2,
+      y: f && f.gfx === false ? Math.round((H - h) / 2) + 40 : H - h - 110,
+      w,
+      h,
+      r: 36,
+    };
   }
   const FULL_RECT = { x: 0, y: 0, w: W, h: H, r: 0 };
   /** Where the video sits (and how visible it is) in each kind of scene. */
@@ -5390,18 +5407,43 @@
     const dark = lum(p.theme.bg) < 0.25 ? p.theme.bg : "#050505";
     ctx.fillStyle = mode === "full" && prevM === "full" ? "#000" : dark;
     ctx.fillRect(0, 0, W, H);
-    if (v.readyState < 2) {
-      v.play().catch(() => {});
-      return true;
+    const ready = v.readyState >= 2 && !v.seeking;
+    if (v.paused || v.ended) v.play().catch(() => {});
+    /* stay in step with the clock without jumping: a little faster or slower for small drift, a seek only for big drift */
+    let drift = want - v.currentTime;
+    if (dur > 2 && drift < -dur / 2) drift += dur; // the clock wrapped round the end
+    if (Math.abs(drift) > 1.5 || v.ended) {
+      if (!e.seekAt || performance.now() - e.seekAt > 800) {
+        e.seekAt = performance.now();
+        try {
+          v.currentTime = want;
+        } catch (x) {
+          /* not seekable yet */
+        }
+      }
+    } else {
+      const r = drift > 0.12 ? 1.1 : drift < -0.12 ? 0.9 : 1;
+      if (v.playbackRate !== r) v.playbackRate = r;
     }
-    if (Math.abs(v.currentTime - want) > 0.4) {
+    /* keep a recent picture: if the video stalls or seeks, this is shown instead of a black hole */
+    const nowMs = performance.now();
+    if (ready && (!e.snap || nowMs - (e.snapAt || 0) > 200)) {
+      const sw = Math.min(v.videoWidth || W, 540),
+        shh = Math.round(sw * ((v.videoHeight || H) / (v.videoWidth || W)));
+      if (!e.snap) e.snap = document.createElement("canvas");
+      if (e.snap.width !== sw || e.snap.height !== shh) {
+        e.snap.width = sw;
+        e.snap.height = shh;
+      }
       try {
-        v.currentTime = want;
+        e.snap.getContext("2d").drawImage(v, 0, 0, sw, shh);
+        e.snapAt = nowMs;
       } catch (x) {
-        /* not seekable yet */
+        /* not drawable yet */
       }
     }
-    if (v.paused) v.play().catch(() => {});
+    const src = ready ? v : e.snap && e.snap.width ? e.snap : null;
+    if (!src) return true;
     const to = footTarget(f, mode),
       from = footTarget(f, prevM),
       k = st < 0.5 && prevM !== mode ? easeOutCubic(st / 0.5) : 1,
@@ -5414,8 +5456,8 @@
       },
       alpha = lerp(from.a, to.a, k);
     if (alpha < 0.02) return true;
-    const vw = v.videoWidth || W,
-      vh = v.videoHeight || H,
+    const vw = v.videoWidth || src.width || W,
+      vh = v.videoHeight || src.height || H,
       zoom = f.zoom || 1,
       contain = fx.clipfit === "full" && mode === "full" && prevM === "full",
       sc0 = contain
@@ -5435,18 +5477,15 @@
     ctx.save();
     ctx.globalAlpha *= alpha;
     if (R.r > 0.5 || R.w < W - 1) {
-      ctx.shadowColor = "rgba(0,0,0,.55)";
-      ctx.shadowBlur = 40;
-      ctx.fillStyle = "#000";
-      rr(ctx, R.x, R.y, R.w, R.h, R.r);
+      ctx.fillStyle = "rgba(0,0,0,.35)";
+      rr(ctx, R.x - 6, R.y - 4, R.w + 12, R.h + 14, R.r + 6);
       ctx.fill();
-      ctx.shadowBlur = 0;
     }
     ctx.beginPath();
     if (R.r > 0.5) rr(ctx, R.x, R.y, R.w, R.h, R.r);
     else ctx.rect(R.x, R.y, R.w, R.h);
     ctx.clip();
-    ctx.drawImage(v, dx, dy, dw, dh);
+    ctx.drawImage(src, dx, dy, dw, dh);
     if (f.scrim > 0) {
       ctx.fillStyle = `rgba(0,0,0,${Math.min(0.8, f.scrim / 100)})`;
       ctx.fillRect(R.x, R.y, R.w, R.h);
@@ -5481,16 +5520,26 @@
     });
     FOOT.clear();
   }
-  /** Send the footage's own sound into the recording (quieter under a voice-over). */
-  function footAudio(ac, dest, p, duck) {
-    const e = footEl(p.footage);
-    e.v.muted = false;
-    e.v.volume = 1;
-    if (!e.src) e.src = ac.createMediaElementSource(e.v);
-    const g = ac.createGain();
-    g.gain.value = duck ? 0.3 : 0.7;
-    e.src.connect(g);
+  /** The footage's own sound as an AudioBuffer (null when it has none the browser can read). */
+  async function footAudioBuffer(ac, p) {
+    try {
+      const bytes = await (await fetch(p.footage.url)).arrayBuffer();
+      return await ac.decodeAudioData(bytes);
+    } catch (x) {
+      return null;
+    }
+  }
+  /** Play it into the recording from the audio clock (the same moment the picture starts), looping if the video is short. */
+  function footAudioStart(ac, dest, p, buf, duck) {
+    const src = ac.createBufferSource(),
+      g = ac.createGain();
+    src.buffer = buf;
+    src.loop = true;
+    g.gain.value = duck ? 0.3 : 0.8;
+    src.connect(g);
     g.connect(dest);
+    src.start(0, (p.footage.start || 0) % Math.max(0.1, buf.duration));
+    return src;
   }
 
   /* ---------- one frame ---------- */
@@ -6223,7 +6272,7 @@
           : s.type === "comment"
             ? "CALL TO ACTION"
             : "";
-    if (label && !s.clip) {
+    if (label && !s.clip && fx.labels !== false) {
       ctx.font = `700 24px ${FONT}`;
       const w = ctx.measureText(label).width + 40,
         e = easeOutCubic(clamp(stx / 0.35));
@@ -6240,27 +6289,41 @@
       ctx.fillText(label, 76, 97);
       ctx.restore();
     }
-    ctx.font = `600 26px ${FONT}`;
-    ctx.fillStyle = rgba(th.fg, 0.7);
-    ctx.textAlign = "right";
-    ctx.fillText(`@${p.handle}`, W - 56, 97);
-    const by = H - 96;
-    let x = 56;
-    const total = W - 112,
-      gap = 6;
-    p.scenes.forEach((sc) => {
-      const w = (total * sc.dur) / p.duration - gap;
-      ctx.fillStyle = rgba(th.fg, 0.16);
-      rr(ctx, x, by, Math.max(4, w), 8, 4);
-      ctx.fill();
-      const f = clamp((t - sc.start) / sc.dur);
-      if (f > 0) {
-        ctx.fillStyle = th.ac;
-        rr(ctx, x, by, Math.max(8, w * f), 8, 4);
+    if (fx.labels !== false) {
+      ctx.font = `600 26px ${FONT}`;
+      ctx.fillStyle = rgba(th.fg, 0.7);
+      ctx.textAlign = "right";
+      ctx.fillText(`@${p.handle}`, W - 56, 97);
+    }
+    if (fx.progress !== false) {
+      const by = H - 96,
+        total = W - 112;
+      if (p.scenes.length > 14) {
+        /* a long video: one bar (hundreds of segments would slow every frame down) */
+        ctx.fillStyle = rgba(th.fg, 0.16);
+        rr(ctx, 56, by, total, 8, 4);
         ctx.fill();
+        ctx.fillStyle = th.ac;
+        rr(ctx, 56, by, Math.max(8, (total * t) / p.duration), 8, 4);
+        ctx.fill();
+      } else {
+        let x = 56;
+        const gap = 6;
+        p.scenes.forEach((sc) => {
+          const w = (total * sc.dur) / p.duration - gap;
+          ctx.fillStyle = rgba(th.fg, 0.16);
+          rr(ctx, x, by, Math.max(4, w), 8, 4);
+          ctx.fill();
+          const f = clamp((t - sc.start) / sc.dur);
+          if (f > 0) {
+            ctx.fillStyle = th.ac;
+            rr(ctx, x, by, Math.max(8, w * f), 8, 4);
+            ctx.fill();
+          }
+          x += w + gap;
+        });
       }
-      x += w + gap;
-    });
+    }
     if (t < 0.25) {
       ctx.fillStyle = `rgba(0,0,0,${1 - t / 0.25})`;
       ctx.fillRect(0, 0, W, H);
@@ -6285,8 +6348,15 @@
     let raf = 0,
       alive = true;
     const t0 = performance.now();
+    let lastDraw = 0;
     const loop = () => {
       if (!alive) return;
+      const now = performance.now();
+      if (p.footage && now - lastDraw < 30) {
+        raf = requestAnimationFrame(loop);
+        return;
+      }
+      lastDraw = now;
       try {
         draw(ctx, p, ((performance.now() - t0) / 1000) % (p.duration + 0.6));
       } catch (e) {
@@ -6782,6 +6852,11 @@
         g.connect(dest);
       }
     }
+    /* decode the video's sound before anything starts, so it begins exactly with the picture */
+    const footBuf =
+      ac && dest && p.footage && p.footage.sound
+        ? await footAudioBuffer(ac, p)
+        : null;
     const mime = pickMime();
     const rec = new MediaRecorder(
       stream,
@@ -6818,6 +6893,7 @@
       const now = performance.now();
       if (now - last < frameMs - 3) return;
       last = now;
+      if (ac && ac.state === "suspended") ac.resume();
       const t = (now - t0) / 1000;
       draw(ctx, p, Math.min(t, p.duration - 0.001));
       if (o.onFrame) o.onFrame(canvas);
@@ -6838,8 +6914,8 @@
         /* not seekable yet */
       }
       fe.v.play().catch(() => {});
-      if (ac && dest && p.footage.sound) footAudio(ac, dest, p, !!voice);
     }
+    if (footBuf) footAudioStart(ac, dest, p, footBuf, !!voice);
     if (voice) voice.start(); // same moment as the video clock
     if (ac && dest && p.fx.sfx) scheduleCues(ac, dest, p);
     if (ac && dest && o.music !== false)
