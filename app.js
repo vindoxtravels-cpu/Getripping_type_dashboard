@@ -1920,7 +1920,8 @@
                 `<button type="button" data-pace="${k}" class="${k === sc.style.pace ? "on" : ""}" ${dis}>${k}</button>`,
             )
             .join("")}</div></div>
-          <label class="switch"><input type="checkbox" id="music" ${S.music ? "checked" : ""} ${dis}><span class="knob"></span><span>${svg("music", 15)} Background beat</span></label>
+          <label class="switch"><input type="checkbox" id="music" ${S.music ? "checked" : ""} ${dis}><span class="knob"></span><span>${svg("music", 15)} Background music</span></label>
+          <div class="musicrow"><span class="lab">Music style</span><div class="seg" data-fx="mood">${RV.FX_OPTIONS.mood.map((o) => `<button type="button" data-v="${o}" class="${(fx.mood || "auto") === o ? "on" : ""}" ${dis}>${o === "auto" ? "Auto" : { tech: "Tech", lofi: "Lo-fi", chip: "Chiptune", synth: "Synthwave", funk: "Funk", cine: "Cinematic" }[o]}</button>`).join("")}</div><button type="button" class="btn sm" id="hearMusic">${svg("music", 14)} Hear it</button></div>
         </div>
         <div class="learned">${
           lrn
@@ -1941,9 +1942,25 @@
         <div class="switches">${RV.SWITCHES.map(([k, l]) => sw(k, l)).join("")}</div>
       </section>
       <section class="panel gfxpanel">
-        <div class="ph"><h3>Graphics</h3><div class="row"><button type="button" class="btn sm" id="gfxAll" ${dis}>All</button><button type="button" class="btn sm" id="gfxNone" ${dis}>None</button></div></div>
-        <p class="muted small">Tick the graphics you want. Each line gets a mix of them in the style of your template, and no two neighbouring scenes repeat.</p>
-        <div class="switches">${RV.GFX.map(([k, l]) => `<label class="switch"><input type="checkbox" data-gfx="${k}" ${gfxOn(fx).includes(k) ? "checked" : ""} ${dis}><span class="knob"></span><span>${esc(l)}</span></label>`).join("")}</div>
+        <div class="ph"><h3>${svg("sparkles", 17)} Graphics <small class="muted">${gfxOn(fx).length} on</small></h3><div class="row"><button type="button" class="btn sm" id="gfxShuffle" ${dis} title="Pick a fresh mix of graphics and layouts for every scene">${svg("sparkles", 14)} Shuffle</button><button type="button" class="btn sm" id="gfxAll" ${dis}>All</button><button type="button" class="btn sm" id="gfxNone" ${dis}>None</button></div></div>
+        <p class="muted small">Tick the graphics you want. Every line gets its own mix, laid out and animated differently, and the mix changes whenever you edit the script.</p>
+        ${[
+          ["hero", "Big graphics"],
+          ["small", "Small graphics"],
+          ["bg", "Backdrop"],
+        ]
+          .map(
+            ([grp, lab]) =>
+              `<div class="gfxgroup"><span class="lab">${lab}</span><div class="gfxgrid">${RV.GFX.filter(
+                (g) => g[2] === grp,
+              )
+                .map(
+                  ([k, l]) =>
+                    `<label class="gtile"><input type="checkbox" data-gfx="${k}" ${gfxOn(fx).includes(k) ? "checked" : ""} ${dis}><span>${esc(l)}</span></label>`,
+                )
+                .join("")}</div></div>`,
+          )
+          .join("")}
       </section>
       <section class="panel clipspanel">
         <div class="ph"><h3>${svg("film2", 17)} Video clips</h3><div class="row"><button type="button" class="btn sm" id="clipsManage">Manage clips (${clipMetas().length})</button><button type="button" class="btn sm primary" id="clipsMatch" ${dis}>${svg("sparkles", 14)} Match scenes</button></div></div>
@@ -2047,6 +2064,37 @@
           ),
         );
     if (gN) gN.onclick = () => change(() => setGfx(sc.style.fx, []));
+    const gS = $("#gfxShuffle");
+    if (gS)
+      gS.onclick = () =>
+        change(() => {
+          sc.style.fx.gshuffle = (sc.style.fx.gshuffle || 0) + 1;
+          if (sc.style.fx.graphic !== "scene")
+            setGfx(
+              sc.style.fx,
+              RV.GFX.map((g) => g[0]),
+            );
+        });
+    let heard = null;
+    const hb = $("#hearMusic");
+    if (hb)
+      hb.onclick = () => {
+        if (heard) {
+          heard.stop();
+          heard = null;
+          hb.innerHTML = `${svg("music", 14)} Hear it`;
+          return;
+        }
+        heard = RV.hear(planFor(sc), 16);
+        hb.innerHTML = `${svg("music", 14)} Stop`;
+        setTimeout(() => {
+          if (heard) {
+            heard = null;
+            if (document.body.contains(hb))
+              hb.innerHTML = `${svg("music", 14)} Hear it`;
+          }
+        }, 16500);
+      };
     $$("[data-fxsw]").forEach(
       (i) =>
         (i.onchange = () =>

@@ -246,6 +246,8 @@
     mark: "pill",
     annot: "none",
     graphic: "none",
+    gshuffle: 0,
+    mood: "auto",
     sfx: false,
     alternate: false,
     clipfit: "crop",
@@ -270,6 +272,7 @@
     mark: ["pill", "underline", "circle", "strike", "stamp", "tag"],
     annot: ["none", "reticle", "radar", "marks"],
     graphic: ["none", "auto", "scene"],
+    mood: ["auto", "tech", "lofi", "chip", "synth", "funk", "cine"],
     orbit: ORBITS,
     look: LOOKS,
     caption: [
@@ -367,6 +370,8 @@
     mark: "pill",
     annot: "none",
     graphic: "none",
+    gshuffle: 0,
+    mood: "auto",
     sfx: false,
     alternate: false,
     clipfit: "crop",
@@ -790,7 +795,7 @@
       duration: t,
       handle,
       title: sc.title,
-      seed: hashStr(sc.title),
+      seed: hashStr(sc.title + "|" + sc.blocks.map((b) => b.text).join("|")),
     };
   }
 
@@ -3490,16 +3495,22 @@
   /* ---------- the graphics a user can tick on or off; each draws itself into any rectangle ---------- */
   const GFX = [
     ["counter", "Counting number", "hero"],
+    ["donut", "Donut chart", "hero"],
     ["bars", "Bar chart", "hero"],
     ["trend", "Trend line", "hero"],
     ["steps", "Numbered steps", "hero"],
+    ["process", "Process flow", "hero"],
     ["compare", "Versus cards", "hero"],
+    ["people", "People grid", "hero"],
     ["callout", "Big callout", "hero"],
     ["flow", "Morphing shape", "hero"],
     ["note", "Note card", "small"],
     ["check", "Check mark", "small"],
     ["chips", "Stat chips", "small"],
     ["meter", "Meters", "small"],
+    ["checklist", "Checklist", "small"],
+    ["stars", "Star rating", "small"],
+    ["icon", "Icon", "small"],
     ["quote", "Quote", "small"],
     ["tag", "Tag", "small"],
     ["props", "Style props", "bg"],
@@ -3578,7 +3589,20 @@
       s.ws.slice(Math.max(0, from - 1), from + 6).join(" "),
       6,
     );
+    const rt = cl.match(/\b([1-5](?:\.\d)?)\s*(?:\/\s*5|stars?|\u2605)/i);
     return (s.scene = {
+      rating: rt
+        ? Math.min(5, +rt[1])
+        : /rating|review|rated|stars?|love|best|favou?rite/i.test(t)
+          ? 4.8
+          : 0,
+      showRating: !!rt,
+      people:
+        /people|users?|customers?|audience|followers?|everyone|team|nurses|students|creators|community|founders|friends/i.test(
+          t,
+        ),
+      process: /step|then|first|finally|process|workflow|how to|next/i.test(t),
+      motif: s.motif || autoMotif(t, s.type) || null,
       note: note || shortWords(t, 4),
       idea: "Idea #" + (s.index + 1),
       num,
@@ -3591,50 +3615,130 @@
       keys: keys.slice(0, 3).map((x) => x.toUpperCase()),
     });
   }
-  /** Which graphics this scene uses: one big one and two small ones, different from the scene before. */
+  /** Where the graphics sit: each layout is one big slot and up to two small ones. */
+  const LAYOUTS = [
+    {
+      n: "top",
+      wide: true,
+      hero: [50, 490, 620, 270],
+      smalls: [
+        [50, 800, 290, 250],
+        [380, 800, 290, 250],
+      ],
+    },
+    {
+      n: "bottom",
+      wide: true,
+      hero: [50, 780, 620, 270],
+      smalls: [
+        [50, 490, 290, 250],
+        [380, 490, 290, 250],
+      ],
+    },
+    {
+      n: "left",
+      hero: [50, 490, 290, 560],
+      smalls: [
+        [380, 490, 290, 265],
+        [380, 785, 290, 265],
+      ],
+    },
+    {
+      n: "right",
+      hero: [380, 490, 290, 560],
+      smalls: [
+        [50, 490, 290, 265],
+        [50, 785, 290, 265],
+      ],
+    },
+    { n: "full", wide: true, hero: [50, 490, 620, 560], smalls: [] },
+    {
+      n: "wide",
+      wide: true,
+      hero: [50, 490, 620, 340],
+      smalls: [[50, 860, 620, 190]],
+    },
+  ];
+  const ENTERS = ["pop", "left", "right", "up", "drop", "flip", "zoom"];
+  /** Which graphics this scene uses and where: different from the scene before, and different for every script. */
   function composeOf(p, s) {
     if (s.comp) return s.comp;
     const on = gset(p.fx),
       sc = sceneOf(s),
       prev = s.index > 0 ? composeOf(p, p.scenes[s.index - 1]) : null,
+      sd =
+        (p.seed +
+          (p.fx.gshuffle || 0) * 977 +
+          s.index * 131 +
+          hashStr(s.text)) >>>
+        0,
       i = s.index;
     const heroOk = (h) =>
       on.includes(h) &&
       (h !== "counter" || sc.num) &&
       (h !== "steps" || sc.items) &&
-      (h !== "compare" || sc.compare) &&
-      (h !== "bars" || true);
+      (h !== "process" || sc.items) &&
+      (h !== "compare" || sc.compare);
     const want = [];
+    if (sc.num && sc.num.suf === "%") want.push("donut");
     if (sc.num) want.push("counter");
     if (sc.compare) want.push("compare");
     if (sc.grow) want.push("bars", "trend");
+    if (sc.items && sc.items.length >= 3 && sc.process) want.push("process");
     if (sc.items) want.push("steps");
+    if (sc.people) want.push("people");
     if (s.type === "hook") want.push("callout");
-    const pool = GFX_HERO.filter(heroOk);
-    let hero = null;
-    const fresh = (h) => !prev || prev.hero !== h;
-    hero =
+    const pool = GFX_HERO.filter(heroOk),
+      fresh = (h) => !prev || prev.hero !== h,
+      freshPool = pool.filter(fresh);
+    const hero =
       want.find((h) => heroOk(h) && fresh(h)) ||
-      pool.filter(fresh)[i % Math.max(1, pool.filter(fresh).length)] ||
+      freshPool[sd % Math.max(1, freshPool.length)] ||
       pool[0] ||
       null;
-    const smallPool = GFX_SMALL.filter((x) => on.includes(x));
-    const used = prev ? prev.smalls : [];
-    const prefer = [];
-    if (sc.chips.length && sc.chips[0].v !== "★") prefer.push("chips");
+    const smallPool = GFX_SMALL.filter((x) => on.includes(x)),
+      used = prev ? prev.smalls : [],
+      prefer = [];
+    if (sc.chips.length && sc.chips[0].v !== "\u2605") prefer.push("chips");
+    if (sc.rating) prefer.push("stars");
+    if (sc.items) prefer.push("checklist");
+    if (sc.motif) prefer.push("icon");
     if (s.type !== "hook") prefer.push("check");
-    const cand = smallPool.filter((x) => !used.includes(x));
-    const rest = (cand.length >= 2 ? cand : smallPool).slice();
-    const smalls = [];
+    const cand = smallPool.filter((x) => !used.includes(x)),
+      rest = (cand.length >= 2 ? cand : smallPool).slice(),
+      smalls = [];
     prefer.forEach((x) => {
-      if (rest.includes(x) && smalls.length < 2 && !used.includes(x))
+      if (
+        rest.includes(x) &&
+        smalls.length < 2 &&
+        !used.includes(x) &&
+        rnd(sd + smalls.length + prefer.indexOf(x)) > 0.25
+      )
         smalls.push(x);
     });
     for (let k = 0; smalls.length < 2 && k < rest.length; k++) {
-      const x = rest[(i + k) % rest.length];
+      const x = rest[(sd + k) % rest.length];
       if (!smalls.includes(x)) smalls.push(x);
     }
-    return (s.comp = { hero, smalls });
+    /* a layout that is not the last one, and one that fits the big graphic */
+    let lays = LAYOUTS.map((l, k) => k).filter((k) => !prev || prev.lay !== k);
+    if (hero === "compare") lays = lays.filter((k) => LAYOUTS[k].wide);
+    if (!hero) lays = [0];
+    const lay = lays[sd % lays.length] || 0,
+      L = LAYOUTS[lay];
+    const slots = [];
+    if (hero) slots.push([hero, ...L.hero]);
+    if (hero)
+      L.smalls.forEach((r, k) => smalls[k] && slots.push([smalls[k], ...r]));
+    else {
+      smalls
+        .slice(0, 2)
+        .forEach((k, n) => slots.push([k, 50, 500 + n * 280, 620, 260]));
+    }
+    const enters = slots.map(
+      (_, k) => ENTERS[(sd + k * 3 + i) % ENTERS.length],
+    );
+    return (s.comp = { hero, smalls, lay, slots, enters });
   }
   const sceneEase = (stx, d, len) =>
     easeOutBack(clamp((stx - d) / (len || 0.45)));
@@ -4114,6 +4218,267 @@
         );
       }
       ctx.restore();
+    } else if (kind === "donut") {
+      surf(ctx, id, x, y, w, h, sk.note, th, seed);
+      const R = Math.min(w, h) * 0.3,
+        frac =
+          sc.num && sc.num.suf === "%" ? sc.num.frac : 0.3 + rnd(seed) * 0.55,
+        pr = easeOutCubic(clamp((stx - 0.2) / 1.1));
+      ctx.lineWidth = R * 0.34;
+      ctx.lineCap = id === "pixel" ? "butt" : "round";
+      ctx.strokeStyle = rgba(ink, 0.14);
+      ctx.beginPath();
+      ctx.arc(cx, cy - h * 0.04, R, 0, 6.3);
+      ctx.stroke();
+      ctx.strokeStyle = sk.ring;
+      ctx.beginPath();
+      ctx.arc(
+        cx,
+        cy - h * 0.04,
+        R,
+        -Math.PI / 2,
+        -Math.PI / 2 + 6.2832 * frac * pr,
+      );
+      ctx.stroke();
+      ctx.strokeStyle = th.ac2;
+      ctx.lineWidth = R * 0.12;
+      ctx.beginPath();
+      ctx.arc(
+        cx,
+        cy - h * 0.04,
+        R * 0.62,
+        -Math.PI / 2,
+        -Math.PI / 2 + 6.2832 * (1 - frac) * pr * 0.6,
+      );
+      ctx.stroke();
+      sText(
+        ctx,
+        Math.round(frac * 100 * pr) + "%",
+        cx,
+        cy - h * 0.04,
+        R * 0.62,
+        ink,
+        "center",
+        sk.font,
+        900,
+        R * 1.2,
+      );
+      sText(
+        ctx,
+        sc.num && sc.num.label ? sc.num.label : sc.key || sc.note.toUpperCase(),
+        cx,
+        y + h - 26,
+        Math.min(22, h * 0.08),
+        rgba(ink, 0.7),
+        "center",
+        sk.font,
+        800,
+        w - 30,
+      );
+    } else if (kind === "process") {
+      const its = (sc.items || sc.keys || [sc.note]).slice(0, 3),
+        horiz = w > h * 1.2,
+        n = its.length;
+      its.forEach((it, i2) => {
+        const e = easeOutCubic(clamp((stx - 0.2 - i2 * 0.3) / 0.5)),
+          bw = horiz ? (w - 60) / n : w,
+          bh = horiz ? h : (h - 50) / n,
+          bx = horiz ? x + i2 * (bw + 30) : x,
+          by = horiz ? y : y + i2 * (bh + 25);
+        ctx.save();
+        ctx.globalAlpha *= e;
+        surf(
+          ctx,
+          id,
+          bx,
+          by,
+          bw,
+          bh,
+          sk.chips[i2 % 3] || sk.note,
+          th,
+          seed + i2 * 4,
+        );
+        ctx.fillStyle = sk.ring;
+        ctx.beginPath();
+        ctx.arc(bx + bw / 2, by + bh * 0.3, Math.min(24, bh * 0.14), 0, 6.3);
+        ctx.fill();
+        sText(
+          ctx,
+          String(i2 + 1),
+          bx + bw / 2,
+          by + bh * 0.3 + 1,
+          26,
+          "#fff",
+          "center",
+          sk.font,
+          900,
+        );
+        const txt = it.charAt(0).toUpperCase() + it.slice(1);
+        sText(
+          ctx,
+          txt,
+          bx + bw / 2,
+          by + bh * 0.68,
+          Math.min(30, bh * 0.15),
+          sk.chipInk && sk.chips[i2 % 3] ? sk.chipInk : ink,
+          "center",
+          sk.font,
+          800,
+          bw - 22,
+        );
+        ctx.restore();
+        if (i2 < n - 1) {
+          const ax = horiz ? bx + bw + 15 : x + w / 2,
+            ay = horiz ? y + h / 2 : by + bh + 12,
+            pulse = 0.6 + 0.4 * Math.sin(ta * 4 + i2);
+          ctx.fillStyle = rgba(sk.ring, pulse);
+          ctx.beginPath();
+          if (horiz) {
+            ctx.moveTo(ax - 9, ay - 14);
+            ctx.lineTo(ax + 9, ay);
+            ctx.lineTo(ax - 9, ay + 14);
+          } else {
+            ctx.moveTo(ax - 14, ay - 8);
+            ctx.lineTo(ax, ay + 8);
+            ctx.lineTo(ax + 14, ay - 8);
+          }
+          ctx.fill();
+        }
+      });
+    } else if (kind === "people") {
+      surf(ctx, id, x, y, w, h, sk.note, th, seed);
+      const cols = w > 400 ? 6 : 4,
+        rowsN = h > 400 ? 5 : 2,
+        total = cols * rowsN,
+        lit = Math.round(total * (0.3 + rnd(seed) * 0.4)),
+        cw = (w - 40) / cols,
+        ch = (h - 80) / rowsN;
+      for (let k = 0; k < total; k++) {
+        const col = k % cols,
+          row = Math.floor(k / cols),
+          px = x + 20 + col * cw + cw / 2,
+          py = y + 28 + row * ch + ch / 2,
+          e = easeOutBack(clamp((stx - 0.2 - k * 0.04) / 0.4)),
+          on2 = k < lit && stx > 0.4 + k * 0.04,
+          r = Math.min(cw, ch) * 0.2;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.scale(Math.max(0.01, e), Math.max(0.01, e));
+        ctx.fillStyle = on2 ? sk.ring : rgba(ink, 0.22);
+        ctx.beginPath();
+        ctx.arc(0, -r * 1.1, r, 0, 6.3);
+        ctx.fill();
+        rr(ctx, -r * 1.2, -r * 0.1, r * 2.4, r * 1.9, r * 0.8);
+        ctx.fill();
+        ctx.restore();
+      }
+      sText(
+        ctx,
+        sc.key || sc.note.toUpperCase(),
+        cx,
+        y + h - 26,
+        Math.min(22, h * 0.07),
+        rgba(ink, 0.75),
+        "center",
+        sk.font,
+        800,
+        w - 30,
+      );
+    } else if (kind === "checklist") {
+      surf(ctx, id, x, y, w, h, sk.note, th, seed);
+      const its = (
+          sc.items ||
+          sc.keys.map((k) => k.toLowerCase()) || [sc.note]
+        ).slice(0, 4),
+        rh = (h - 30) / Math.max(1, its.length);
+      its.forEach((it, i2) => {
+        const yy = y + 18 + i2 * rh + rh / 2,
+          tk = clamp((stx - 0.3 - i2 * 0.35) / 0.35),
+          bs = Math.min(30, rh * 0.5);
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x + 20, yy - bs / 2, bs, bs);
+        if (tk > 0) {
+          ctx.strokeStyle = sk.ok;
+          ctx.lineWidth = 5;
+          ctx.lineCap = ctx.lineJoin = "round";
+          strokePoly(
+            ctx,
+            [
+              [x + 20 + bs * 0.2, yy],
+              [x + 20 + bs * 0.45, yy + bs * 0.3],
+              [x + 20 + bs * 1.05, yy - bs * 0.5],
+            ],
+            tk,
+          );
+        }
+        sText(
+          ctx,
+          it.charAt(0).toUpperCase() + it.slice(1),
+          x + 20 + bs + 14,
+          yy + 1,
+          Math.min(26, rh * 0.42),
+          tk >= 1 ? ink : rgba(ink, 0.55),
+          "left",
+          sk.font,
+          800,
+          w - bs - 60,
+        );
+      });
+    } else if (kind === "stars") {
+      surf(ctx, id, x, y, w, h, sk.note, th, seed);
+      const val = sc.rating || 4.8,
+        sr = Math.min(w / 12, h * 0.16),
+        pr = easeOutCubic(clamp((stx - 0.2) / 1.0)) * val;
+      for (let k = 0; k < 5; k++) {
+        const sx2 = cx + (k - 2) * sr * 2.3,
+          fill = clamp(pr - k);
+        ctx.save();
+        ctx.translate(sx2, cy - h * 0.06);
+        const sp = (r2) => {
+          ctx.beginPath();
+          for (let q = 0; q < 10; q++) {
+            const a2 = -Math.PI / 2 + (q * Math.PI) / 5,
+              rr2 = q % 2 ? r2 * 0.45 : r2;
+            ctx.lineTo(Math.cos(a2) * rr2, Math.sin(a2) * rr2);
+          }
+          ctx.closePath();
+        };
+        ctx.fillStyle = rgba(ink, 0.15);
+        sp(sr);
+        ctx.fill();
+        ctx.save();
+        sp(sr);
+        ctx.clip();
+        ctx.fillStyle = "#fbbf24";
+        ctx.fillRect(-sr, -sr, sr * 2 * fill, sr * 2);
+        ctx.restore();
+        ctx.restore();
+      }
+      sText(
+        ctx,
+        sc.showRating ? val.toFixed(1) + " / 5" : sc.key || "LOVED",
+        cx,
+        y + h - 30,
+        Math.min(30, h * 0.14),
+        ink,
+        "center",
+        sk.font,
+        900,
+        w - 30,
+      );
+    } else if (kind === "icon") {
+      surf(ctx, id, x, y, w, h, sk.note, th, seed);
+      drawMotif(
+        ctx,
+        sc.motif || "bolt",
+        cx,
+        cy,
+        Math.min(w, h) * 0.7,
+        stx,
+        ta,
+        { ...th, fg: ink },
+      );
     } else if (kind === "flow") {
       const size = Math.min(h, w) * 0.78,
         m = 0.5 + 0.5 * Math.sin(ta * 1.1),
@@ -4184,25 +4549,36 @@
       sc = sceneOf(s),
       comp = composeOf(p, s),
       seed = s.index * 7 + 3,
-      on = gset(p.fx);
+      on = gset(p.fx),
+      left = s.dur - stx,
+      exit = clamp(1 - left / 0.28);
     ctx.save();
+    ctx.globalAlpha *= 1 - exit;
+    ctx.translate(0, -exit * 24);
     if (on.includes("props")) drawProps(ctx, id, sk, th, ta, stx, sc);
-    const slots = [];
-    if (comp.hero) slots.push([comp.hero, 50, 490, 620, 270, 0.1]);
-    const sm = comp.hero ? comp.smalls : comp.smalls.slice(0, 2);
-    const baseY = comp.hero ? 800 : 500,
-      hh = comp.hero ? 250 : 330;
-    sm.forEach((k, i) =>
-      slots.push([k, 50 + i * 330, baseY, 290, hh, 0.35 + i * 0.15]),
-    );
-    slots.forEach(([k, x, y, w, h, d], i) => {
-      const e = sceneEase(stx, d, 0.5);
+    comp.slots.forEach(([k, x, y, w, h], i) => {
+      const d = 0.1 + i * 0.2,
+        raw = clamp((stx - d) / 0.55),
+        e = easeOutCubic(raw),
+        kind = comp.enters[i];
       ctx.save();
-      const bob = Math.sin(ta * 1.1 + i) * 3;
-      ctx.translate(x + w / 2, y + h / 2 + bob);
-      const sc2 = Math.max(0.01, Math.min(1.04, e));
-      ctx.scale(sc2, sc2);
-      ctx.rotate((1 - Math.min(1, e)) * (i % 2 ? 0.25 : -0.25));
+      ctx.translate(x + w / 2, y + h / 2 + Math.sin(ta * 1.1 + i) * 3);
+      if (kind === "pop") {
+        const q = Math.max(0.01, easeOutBack(raw));
+        ctx.scale(q, q);
+        ctx.rotate((1 - e) * (i % 2 ? 0.25 : -0.25));
+      } else if (kind === "left") ctx.translate(-(1 - e) * 720, 0);
+      else if (kind === "right") ctx.translate((1 - e) * 720, 0);
+      else if (kind === "up") ctx.translate(0, (1 - e) * 560);
+      else if (kind === "drop")
+        ctx.translate(0, -(1 - easeOutBounce(raw)) * 560);
+      else if (kind === "flip")
+        ctx.scale(Math.max(0.02, Math.abs(Math.cos((1 - e) * 1.5))), 1);
+      else {
+        const q = 1.7 - 0.7 * e;
+        ctx.scale(q, q);
+        ctx.globalAlpha *= e;
+      }
       ctx.translate(-(x + w / 2), -(y + h / 2));
       drawModule(ctx, k, id, sk, th, x, y, w, h, ta, stx, s, sc, seed + i * 11);
       ctx.restore();
@@ -4768,6 +5144,8 @@
         drawScene(ctx, p, s, ta, stx, th);
       } catch (e) {
         /* a bad frame must not stop the video */
+        if (!drawFrame.warned) console.error("Graphic failed:", e);
+        drawFrame.warned = true;
       }
       ctx.restore();
     }
@@ -5514,66 +5892,308 @@
   }
 
   /* ---------- synthesized background beat ---------- */
-  function scheduleBeat(ac, dest, dur, vol, seed) {
+  /* ---------- background music: a small synthesized band whose style follows the template ----------
+   * Each mood has a tempo, a chord loop, drums, bass, a chord pad and a plucked line. The key changes with the script,
+   * there is a riser into every fourth bar, and it fades out at the end. All made in the browser, nothing downloaded. */
+  const MOODS = {
+    tech: {
+      bpm: 100,
+      prog: [0, 5, 3, 4],
+      minor: false,
+      drums: "four",
+      bass: "sine",
+      pad: "triangle",
+      arp: "triangle",
+      rate: 2,
+    },
+    lofi: {
+      bpm: 76,
+      prog: [0, 3, 5, 4],
+      minor: false,
+      seventh: true,
+      drums: "lofi",
+      bass: "sine",
+      pad: "sine",
+      arp: "triangle",
+      rate: 1,
+      swing: true,
+    },
+    chip: {
+      bpm: 128,
+      prog: [0, 5, 3, 4],
+      minor: false,
+      drums: "chip",
+      bass: "square",
+      pad: "square",
+      arp: "square",
+      rate: 4,
+      quiet: true,
+    },
+    synth: {
+      bpm: 106,
+      prog: [0, 8, 3, 10],
+      minor: true,
+      drums: "four",
+      bass: "sawtooth",
+      pad: "sawtooth",
+      arp: "sawtooth",
+      rate: 2,
+    },
+    funk: {
+      bpm: 112,
+      prog: [0, 5, 0, 7],
+      minor: false,
+      drums: "funk",
+      bass: "triangle",
+      pad: "triangle",
+      arp: "square",
+      rate: 2,
+      quiet: true,
+    },
+    cine: {
+      bpm: 68,
+      prog: [0, 8, 5, 7],
+      minor: true,
+      drums: "soft",
+      bass: "sine",
+      pad: "sawtooth",
+      arp: "sine",
+      rate: 1,
+    },
+  };
+  const MOOD_OF = {
+    "Pixel art": "chip",
+    "Retro 80s": "synth",
+    Vaporwave: "synth",
+    Neon: "synth",
+    "Sci-fi HUD": "synth",
+    "Comic book": "funk",
+    Cartoon: "funk",
+    "Stick Humour": "funk",
+    Claymation: "lofi",
+    "Paper cutouts": "lofi",
+    "Markers and pencils": "lofi",
+    Chalkboard: "lofi",
+    "Hand-drawn": "lofi",
+    Whiteboard: "lofi",
+    "Sticky Notes": "lofi",
+    Watercolour: "lofi",
+    Collage: "lofi",
+    "Cinematic 3D": "cine",
+    Luxury: "cine",
+    Glass: "cine",
+    Aurora: "cine",
+    Editorial: "cine",
+  };
+  const moodOf = (th, pick) =>
+    pick && MOODS[pick] ? pick : (th && MOOD_OF[th.name]) || "tech";
+  function scheduleBeat(ac, dest, dur, vol, seed, moodName) {
+    const M = MOODS[moodName] || MOODS.tech,
+      now = ac.currentTime,
+      t0 = now + 0.08,
+      spb = 60 / M.bpm,
+      bar = spb * 4,
+      key = 55 * Math.pow(2, (seed % 7) / 12);
     const master = ac.createGain(),
-      now = ac.currentTime;
-    master.gain.setValueAtTime(vol, now);
-    master.gain.setValueAtTime(vol, now + Math.max(0, dur - 1.2));
+      comp = ac.createDynamicsCompressor();
+    const V = vol * (M.gain || 2.2);
+    master.gain.setValueAtTime(0.0001, now);
+    master.gain.exponentialRampToValueAtTime(V, now + 1.2);
+    master.gain.setValueAtTime(V, now + Math.max(1.3, dur - 1.6));
     master.gain.linearRampToValueAtTime(0.0001, now + dur);
-    master.connect(dest);
-    const bpm = 88 + (seed % 4) * 8,
-      spb = 60 / bpm,
-      t0 = now + 0.08;
-    const noise = ac.createBuffer(
+    master.connect(comp);
+    comp.connect(dest);
+    const nb = ac.createBuffer(
         1,
-        Math.floor(ac.sampleRate * 0.3),
+        Math.floor(ac.sampleRate * 1.5),
         ac.sampleRate,
       ),
-      d = noise.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    const root = [110, 98, 123.47, 87.31][seed % 4],
-      scale = [1, 1.2, 1.5, 1.8];
-    const tone = (time, f0, f1, len, g, type) => {
+      nd = nb.getChannelData(0);
+    for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    const q = M.quiet ? 0.6 : 1;
+    const note = (time, f, len, g, type, lp) => {
       const o = ac.createOscillator(),
         gn = ac.createGain();
+      let out = gn;
       o.type = type || "sine";
-      o.frequency.setValueAtTime(f0, time);
-      o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), time + len);
-      gn.gain.setValueAtTime(g, time);
-      gn.gain.exponentialRampToValueAtTime(0.001, time + len);
+      o.frequency.setValueAtTime(f, time);
+      gn.gain.setValueAtTime(0.0001, time);
+      gn.gain.exponentialRampToValueAtTime(
+        Math.max(0.0002, g),
+        time + Math.min(0.03, len * 0.3),
+      );
+      gn.gain.exponentialRampToValueAtTime(0.0001, time + len);
+      o.connect(gn);
+      if (lp) {
+        const fl = ac.createBiquadFilter();
+        fl.type = "lowpass";
+        fl.frequency.value = lp;
+        gn.connect(fl);
+        out = fl;
+      }
+      out.connect(master);
+      o.start(time);
+      o.stop(time + len + 0.05);
+    };
+    const kick = (t, g) => {
+      const o = ac.createOscillator(),
+        gn = ac.createGain();
+      o.frequency.setValueAtTime(160, t);
+      o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+      gn.gain.setValueAtTime(g, t);
+      gn.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
       o.connect(gn);
       gn.connect(master);
-      o.start(time);
-      o.stop(time + len + 0.02);
+      o.start(t);
+      o.stop(t + 0.32);
     };
-    const hiss = (time, freq, len, g) => {
-      const s = ac.createBufferSource(),
-        f = ac.createBiquadFilter(),
+    const noise = (t, f, len, g, type) => {
+      const s2 = ac.createBufferSource(),
+        fl = ac.createBiquadFilter(),
         gn = ac.createGain();
-      s.buffer = noise;
-      f.type = "highpass";
-      f.frequency.value = freq;
-      gn.gain.setValueAtTime(g, time);
-      gn.gain.exponentialRampToValueAtTime(0.001, time + len);
-      s.connect(f);
-      f.connect(gn);
+      s2.buffer = nb;
+      fl.type = type || "highpass";
+      fl.frequency.value = f;
+      gn.gain.setValueAtTime(g, t);
+      gn.gain.exponentialRampToValueAtTime(0.001, t + len);
+      s2.connect(fl);
+      fl.connect(gn);
       gn.connect(master);
-      s.start(time);
-      s.stop(time + len);
+      s2.start(t);
+      s2.stop(t + len + 0.02);
     };
-    for (let b = 0; b * spb < dur; b++) {
-      const t = t0 + b * spb;
-      tone(t, 150, 45, 0.16, 0.9);
-      if (b % 2 === 1) hiss(t, 1500, 0.14, 0.35);
-      hiss(t + spb / 2, 7000, 0.04, 0.2);
-      if (b % 2 === 0) {
-        const n = root * scale[((b / 2) | 0) % 4];
-        tone(t, n, n * 0.99, spb * 1.8, 0.22, "triangle");
+    const total = Math.ceil(dur / bar);
+    for (let b = 0; b < total; b++) {
+      const tb = t0 + b * bar,
+        root = key * Math.pow(2, M.prog[b % M.prog.length] / 12),
+        third = M.minor ? 3 : 4,
+        tones = [0, third, 7]
+          .concat(M.seventh ? [11] : [])
+          .map((st) => root * Math.pow(2, st / 12));
+      /* chord pad, one long chord per bar, a little detuned so it breathes */
+      if (b > 0 || M.drums === "soft")
+        tones.slice(0, 3).forEach((f, k) => {
+          note(
+            tb,
+            f * 4,
+            bar * 1.05,
+            0.05 * q,
+            M.pad,
+            M.pad === "sawtooth" ? 900 : 2400,
+          );
+          note(tb, f * 4.008, bar * 1.05, 0.035 * q, M.pad, 1800);
+        });
+      /* bass */
+      for (let k = 0; k < 4; k++) {
+        const t = tb + k * spb;
+        if (M.drums === "funk") {
+          if (k === 0 || k === 2)
+            note(
+              t + (k === 2 ? spb * 0.5 : 0),
+              root * 2,
+              spb * 0.45,
+              0.24,
+              M.bass,
+              600,
+            );
+          if (k === 3)
+            note(t + spb * 0.5, root * 3, spb * 0.3, 0.18, M.bass, 600);
+        } else if (M.drums !== "soft" || k === 0)
+          note(
+            t,
+            root * (k === 2 && M.bass === "square" ? 2 : 1),
+            spb * 0.9,
+            0.24,
+            M.bass,
+            500,
+          );
       }
+      /* drums, from the second bar */
+      if (b >= 1 && M.drums !== "soft")
+        for (let k = 0; k < 8; k++) {
+          const t = tb + k * (spb / 2) + (M.swing && k % 2 ? spb * 0.12 : 0),
+            on = k % 2 === 0;
+          if (M.drums === "four" && on) kick(t, 0.8 * q);
+          if (M.drums === "lofi" && (k === 0 || k === 5)) kick(t, 0.7);
+          if (M.drums === "chip" && (k === 0 || k === 4)) kick(t, 0.5);
+          if (M.drums === "funk" && (k === 0 || k === 3 || k === 6))
+            kick(t, 0.7);
+          if ((k === 2 || k === 6) && M.drums !== "four")
+            noise(
+              t,
+              M.drums === "chip" ? 2500 : 1200,
+              0.16,
+              0.34 * q,
+              "bandpass",
+            );
+          if (M.drums === "four" && (k === 2 || k === 6))
+            noise(t, 1500, 0.14, 0.3, "bandpass");
+          noise(
+            t + (on ? 0 : 0.0),
+            7500,
+            on ? 0.05 : 0.03,
+            (on ? 0.16 : 0.1) * q,
+          );
+        }
+      /* plucked line */
+      const steps = 4 * M.rate;
+      for (let k = 0; k < steps; k++) {
+        if (b === 0 && k < steps / 2) continue;
+        const idx = [0, 1, 2, 1, 2, 3, 2, 1][(k + b) % 8] % tones.length,
+          oct = k % 4 === 3 ? 8 : 4,
+          t = tb + (k * bar) / steps;
+        if (rnd(seed + b * 17 + k) < 0.78)
+          note(t, tones[idx] * oct, (bar / steps) * 0.9, 0.09 * q, M.arp, 3200);
+      }
+      /* riser into every fourth bar */
+      if (b % 4 === 3) {
+        const s2 = ac.createBufferSource(),
+          fl = ac.createBiquadFilter(),
+          gn = ac.createGain();
+        s2.buffer = nb;
+        fl.type = "bandpass";
+        fl.Q.value = 1.2;
+        fl.frequency.setValueAtTime(400, tb);
+        fl.frequency.exponentialRampToValueAtTime(7000, tb + bar);
+        gn.gain.setValueAtTime(0.0001, tb);
+        gn.gain.exponentialRampToValueAtTime(0.22 * q, tb + bar * 0.95);
+        gn.gain.linearRampToValueAtTime(0.0001, tb + bar);
+        s2.connect(fl);
+        fl.connect(gn);
+        gn.connect(master);
+        s2.start(tb);
+        s2.stop(tb + Math.min(1.45, bar));
+      }
+      if (b % 4 === 0 && b > 0) kick(tb, 0.95);
     }
   }
-
-  /* ---------- record to a real video file ---------- */
+  /** Play the background music for a script's style for a few seconds, so it can be chosen by ear. */
+  function hear(p, secs) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    const ac = new AC();
+    if (ac.resume) ac.resume();
+    const len = secs || 14;
+    scheduleBeat(
+      ac,
+      ac.destination,
+      len,
+      0.16,
+      p.seed,
+      moodOf(p.theme, p.fx.mood),
+    );
+    const t = setTimeout(() => ac.close && ac.close(), (len + 0.5) * 1000);
+    return {
+      stop() {
+        clearTimeout(t);
+        try {
+          ac.close();
+        } catch (e) {
+          /* already closed */
+        }
+      },
+    };
+  }
   function supported() {
     return (
       typeof MediaRecorder !== "undefined" &&
@@ -5673,7 +6293,14 @@
     if (voice) voice.start(); // same moment as the video clock
     if (ac && dest && p.fx.sfx) scheduleCues(ac, dest, p);
     if (ac && dest && o.music !== false)
-      scheduleBeat(ac, dest, p.duration, o.audioBuffer ? 0.05 : 0.16, p.seed);
+      scheduleBeat(
+        ac,
+        dest,
+        p.duration,
+        o.audioBuffer ? 0.05 : 0.16,
+        p.seed,
+        moodOf(p.theme),
+      );
     const loop = () => {
       step();
       if (!finished) raf = requestAnimationFrame(loop);
@@ -5715,6 +6342,9 @@
     PRESETS,
     MOTIFS,
     plan,
+    hear,
+    moodOf,
+    scheduleBeat,
     GFX,
     cuesOf,
     draw,

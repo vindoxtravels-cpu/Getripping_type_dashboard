@@ -3565,3 +3565,90 @@ pre.code {
   flex-wrap: wrap;
   margin: 8px 0;
 }
+
+/* graphics picker */
+.gfxpanel .ph h3 small {
+  font-weight: 500;
+  font-size: 13px;
+  margin-left: 6px;
+}
+.gfxgroup {
+  margin-top: 14px;
+}
+.gfxgroup .lab {
+  display: block;
+  margin-bottom: 8px;
+}
+.gfxgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.gtile {
+  position: relative;
+  cursor: pointer;
+}
+.gtile input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.gtile span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    transform 0.2s;
+}
+.gtile span::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  flex: none;
+  transition: 0.2s;
+}
+.gtile:hover span {
+  transform: translateY(-1px);
+  border-color: rgba(196, 181, 253, 0.5);
+}
+.gtile input:checked + span {
+  background: linear-gradient(
+    135deg,
+    rgba(139, 92, 246, 0.32),
+    rgba(236, 72, 153, 0.22)
+  );
+  border-color: rgba(196, 181, 253, 0.7);
+}
+.gtile input:checked + span::before {
+  background: var(--violet);
+  border-color: var(--violet);
+  box-shadow: inset 0 0 0 3px rgba(15, 12, 41, 0.9);
+}
+.gtile input:focus-visible + span {
+  outline: 2px solid #c4b5fd;
+  outline-offset: 2px;
+}
+.musicrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  width: 100%;
+  margin-top: 10px;
+}
+.musicrow .seg {
+  flex-wrap: wrap;
+}
+.musicrow .seg button {
+  padding: 6px 12px;
+  font-size: 13px;
+}
