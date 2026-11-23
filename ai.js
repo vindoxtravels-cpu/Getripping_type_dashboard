@@ -602,6 +602,9 @@
   const pickDefaultModel = (rows) => {
     const free = rows.filter((m) => m.free);
     const fv = free.filter((m) => m.vision);
+    /* openrouter/free picks whichever free model is available, so a busy one never blocks you */
+    const auto = free.find((m) => m.id === "openrouter/free");
+    if (auto) return auto.id;
     if (fv.length || free.length) return (fv[0] || free[0]).id;
     const a = rows.filter((m) => m.vendor === "anthropic" && m.vision);
     return (
