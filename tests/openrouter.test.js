@@ -135,7 +135,7 @@ const AI = window.AI;
   const models = await AI.orModels();
   check(
     "models list: only the main vendors, Claude first, with picture support noted",
-    models.length === 3 &&
+    models.length === 4 &&
       models[0].id === "anthropic/claude-sonnet-4.5" &&
       models[0].vision === true &&
       models.find((m) => m.id === "anthropic/claude-3-haiku").vision === false,
