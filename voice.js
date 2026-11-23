@@ -19,6 +19,8 @@
     provider: "edge",
     voice: "en-US-AriaNeural",
     rate: "+0%",
+    verbaVoice: "en_f",
+    verbaSpeed: 1,
     voiceId: "",
     model: EL_MODELS[0][0],
   };
@@ -152,6 +154,200 @@
     },
   };
 
+  /* ---------- Verba TTS (https://suryatk.in/verba-tts): free, 12 languages, streams over a WebSocket ---------- */
+  const VERBA_HOST = "verba-tts.suryatk.in",
+    VERBA_SR = 16000,
+    VERBA_MAX = 900;
+  const VERBA_LANGS = [
+    ["en", "English"],
+    ["hi", "Hindi"],
+    ["kn", "Kannada"],
+    ["ta", "Tamil"],
+    ["te", "Telugu"],
+    ["ml", "Malayalam"],
+    ["bn", "Bengali"],
+    ["mr", "Marathi"],
+    ["gu", "Gujarati"],
+    ["pa", "Punjabi"],
+    ["or", "Odia"],
+    ["as", "Assamese"],
+  ];
+  const VERBA_VOICES = VERBA_LANGS.flatMap(([c, n]) => [
+    { id: c + "_f", lang: c, name: n + " female" },
+    { id: c + "_m", lang: c, name: n + " male" },
+  ]);
+  const verba = {
+    voices: VERBA_VOICES,
+    langs: VERBA_LANGS,
+    sock: null,
+    rid: 0,
+    /** A session id. The deployed site asks its own server (which relays one call); the local page asks the helper. */
+    async session() {
+      try {
+        let r;
+        if (Helper.hosted) {
+          r = await fetch("/api/verba/session", { method: "POST" });
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          r = await r.json();
+        } else r = await Helper.call("/api/verba/session", { method: "POST" });
+        if (!r || !r.id) throw new Error("no session");
+        return r.id;
+      } catch (e) {
+        throw new VoiceError(
+          "Could not start Verba TTS. " +
+            (Helper.hosted
+              ? "Check your connection and try again."
+              : "Start the helper (./bridge/start.sh) and try again."),
+          { offline: true },
+        );
+      }
+    },
+    async connect() {
+      if (this.sock && this.sock.readyState === 1) return this.sock;
+      const id = await this.session();
+      return new Promise((resolve, reject) => {
+        let done = false;
+        const s = new WebSocket(
+          "wss://" + VERBA_HOST + "/api/sessions/" + id + "/ws",
+        );
+        s.binaryType = "arraybuffer";
+        const t = setTimeout(() => {
+          if (done) return;
+          done = true;
+          try {
+            s.close();
+          } catch (e) {
+            /* closed */
+          }
+          reject(new VoiceError("Verba TTS took too long to start."));
+        }, 40000);
+        s.addEventListener("message", (e) => {
+          if (done || typeof e.data !== "string") return;
+          let m;
+          try {
+            m = JSON.parse(e.data);
+          } catch (x) {
+            return;
+          }
+          if (m.type === "ready") {
+            done = true;
+            clearTimeout(t);
+            this.sock = s;
+            resolve(s);
+          } else if (m.type === "error" && m.stage === "load") {
+            done = true;
+            clearTimeout(t);
+            reject(new VoiceError(m.message || "Verba TTS could not load."));
+          }
+        });
+        s.addEventListener("close", () => {
+          if (this.sock === s) this.sock = null;
+          if (!done) {
+            done = true;
+            clearTimeout(t);
+            reject(new VoiceError("Could not reach Verba TTS."));
+          }
+        });
+      });
+    },
+    /** One request (up to 900 characters): resolves with the 16-bit PCM chunks the server streams back. */
+    async synth(text, o) {
+      const s = await this.connect(),
+        id = ++this.rid;
+      return new Promise((resolve, reject) => {
+        const chunks = [];
+        const t = setTimeout(
+          () => end(new VoiceError("Verba TTS took too long.")),
+          90000,
+        );
+        const end = (err) => {
+          clearTimeout(t);
+          s.removeEventListener("message", on);
+          s.removeEventListener("close", gone);
+          err ? reject(err) : resolve(chunks);
+        };
+        const gone = () =>
+          end(new VoiceError("Verba TTS disconnected. Try again."));
+        const on = (e) => {
+          if (typeof e.data !== "string") {
+            chunks.push(new Int16Array(e.data));
+            return;
+          }
+          let m;
+          try {
+            m = JSON.parse(e.data);
+          } catch (x) {
+            return;
+          }
+          if (m.type === "done") end();
+          else if (m.type === "error" && m.stage !== "load")
+            end(new VoiceError(m.message || "Verba TTS could not speak that."));
+        };
+        s.addEventListener("message", on);
+        s.addEventListener("close", gone);
+        s.send(
+          JSON.stringify({
+            type: "synth",
+            id,
+            text,
+            voice: o.voice,
+            lang: String(o.voice || "en_f").split("_")[0],
+            speed: Number(o.speed) || 1,
+            tone: "clearer",
+          }),
+        );
+      });
+    },
+    /** Speak a line; long lines are split at sentence ends. Returns WAV bytes the shared decoder can read. */
+    async speak(text, o) {
+      const parts = [];
+      let cur = "";
+      String(text)
+        .split(/(?<=[.!?\u0964])\s+/)
+        .forEach((sen) => {
+          if ((cur + " " + sen).trim().length > VERBA_MAX && cur) {
+            parts.push(cur);
+            cur = sen;
+          } else cur = (cur + " " + sen).trim();
+        });
+      if (cur) parts.push(cur);
+      const all = [];
+      for (const p of parts)
+        all.push(...(await this.synth(p.slice(0, 1000), o)));
+      const n = all.reduce((a, c) => a + c.length, 0);
+      if (!n)
+        throw new VoiceError("Verba TTS returned no audio for that line.");
+      const out = new DataView(new ArrayBuffer(44 + n * 2)),
+        w = (off, str) =>
+          [...str].forEach((c, i) => out.setUint8(off + i, c.charCodeAt(0)));
+      w(0, "RIFF");
+      out.setUint32(4, 36 + n * 2, true);
+      w(8, "WAVEfmt ");
+      out.setUint32(16, 16, true);
+      out.setUint16(20, 1, true);
+      out.setUint16(22, 1, true);
+      out.setUint32(24, VERBA_SR, true);
+      out.setUint32(28, VERBA_SR * 2, true);
+      out.setUint16(32, 2, true);
+      out.setUint16(34, 16, true);
+      w(36, "data");
+      out.setUint32(40, n * 2, true);
+      let p = 44;
+      all.forEach((c) => {
+        for (let i = 0; i < c.length; i++, p += 2) out.setInt16(p, c[i], true);
+      });
+      return out.buffer;
+    },
+    close() {
+      try {
+        if (this.sock) this.sock.close();
+      } catch (e) {
+        /* closed */
+      }
+      this.sock = null;
+    },
+  };
+
   /* ---------- ElevenLabs (your key, direct) ---------- */
   function elFriendly(status, d) {
     const msg = (d && (d.message || (typeof d === "string" && d))) || "";
@@ -263,7 +459,9 @@
       const bytes =
         opt.provider === "eleven"
           ? await eleven.speak(text, opt)
-          : await edge.speak(text, opt);
+          : opt.provider === "verba"
+            ? await verba.speak(text, opt)
+            : await edge.speak(text, opt);
       try {
         bufs.push(await decode(bytes));
       } catch (e) {
@@ -278,7 +476,11 @@
       sceneDurations: j.sceneDurations,
       duration: j.buffer.duration,
       name:
-        opt.provider === "eleven" ? "ElevenLabs voice-over" : "Edge voice-over",
+        opt.provider === "eleven"
+          ? "ElevenLabs voice-over"
+          : opt.provider === "verba"
+            ? "Verba TTS voice-over"
+            : "Edge voice-over",
     };
   }
 
@@ -291,6 +493,7 @@
       savePrefs();
     },
     edge,
+    verba,
     eleven,
     generate,
     toWav,

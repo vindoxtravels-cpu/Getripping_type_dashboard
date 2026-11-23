@@ -2292,6 +2292,7 @@
       P = Voice.prefs;
     const tabs = `<div class="seg" id="voTabs">${[
       ["edge", "Edge voice"],
+      ["verba", "Verba TTS"],
       ["eleven", "ElevenLabs"],
       ["upload", "Upload"],
     ]
@@ -2314,6 +2315,30 @@
         )
         .join("")}</select></label></div>
     <button type="button" class="btn primary wide" id="edGo" ${dis}>${svg("mic", 16)} ${vo ? "Generate again" : "Generate"} with Edge voice</button><p class="muted small" id="edNote">Free. Each line is spoken separately, so every scene is timed to its speech.</p>`;
+    else if (tab === "verba")
+      body = `<div class="voform"><label>Voice<select id="vbVoice" ${dis}>${Voice.verba.langs
+        .map(
+          ([c, n]) =>
+            `<optgroup label="${esc(n)}">${Voice.verba.voices
+              .filter((v) => v.lang === c)
+              .map(
+                (v) =>
+                  `<option value="${v.id}" ${v.id === P.verbaVoice ? "selected" : ""}>${esc(v.name)}</option>`,
+              )
+              .join("")}</optgroup>`,
+        )
+        .join("")}</select></label><label>Speed<select id="vbSpeed" ${dis}>${[
+        [0.85, "Slower"],
+        [1, "Normal"],
+        [1.15, "Faster"],
+        [1.3, "Much faster"],
+      ]
+        .map(
+          ([v, l]) =>
+            `<option value="${v}" ${+v === +P.verbaSpeed ? "selected" : ""}>${l}</option>`,
+        )
+        .join("")}</select></label></div>
+    <button type="button" class="btn primary wide" id="vbGo" ${dis}>${svg("mic", 16)} ${vo ? "Generate again" : "Generate"} with Verba TTS</button><p class="muted small" id="vbNote">Free, in English and 11 Indian languages, by <a href="https://suryatk.in/verba-tts" target="_blank" rel="noopener">Verba TTS</a>. It needs no account and no helper. Your script lines are sent to Verba's server to be spoken.</p>`;
     else if (tab === "eleven")
       body = Voice.eleven.configured()
         ? `<div class="voform"><label>Voice<select id="elVoice" ${dis}><option>Loading your voices…</option></select></label><label>Model<select id="elModel" ${dis}>${Voice.EL_MODELS.map(([v, l]) => `<option value="${v}" ${v === P.model ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
@@ -2368,11 +2393,17 @@
     const opt =
       provider === "eleven"
         ? { provider, voiceId: $("#elVoice").value, model: $("#elModel").value }
-        : {
-            provider: "edge",
-            voice: $("#edVoice").value,
-            rate: $("#edRate").value,
-          };
+        : provider === "verba"
+          ? {
+              provider,
+              voice: $("#vbVoice").value,
+              speed: +$("#vbSpeed").value,
+            }
+          : {
+              provider: "edge",
+              voice: $("#edVoice").value,
+              rate: $("#edRate").value,
+            };
     if (provider === "eleven" && !opt.voiceId) {
       toast("Pick a voice first.");
       return;
@@ -2380,7 +2411,9 @@
     Voice.save(
       provider === "eleven"
         ? { provider, voiceId: opt.voiceId, model: opt.model }
-        : { provider: "edge", voice: opt.voice, rate: opt.rate },
+        : provider === "verba"
+          ? { provider, verbaVoice: opt.voice, verbaSpeed: opt.speed }
+          : { provider: "edge", voice: opt.voice, rate: opt.rate },
     );
     busy(btn, true, `Speaking 1/${items.length}…`);
     try {
@@ -2442,6 +2475,8 @@
           toast("Could not read that audio file");
         }
       };
+    const vg = $("#vbGo");
+    if (vg) vg.onclick = (e) => makeVoice(sc, "verba", e.currentTarget);
     const ea = $("#elAdd");
     if (ea) ea.onclick = openApi;
     const ev = $("#edVoice");

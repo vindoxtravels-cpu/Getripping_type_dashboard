@@ -347,6 +347,19 @@ OAUTH_UP = {"register": "https://login.composio.dev/oauth2/register", "token": "
 TOKEN_FIELDS = ("grant_type", "code", "redirect_uri", "client_id", "code_verifier", "refresh_token")
 
 
+def verba_session():
+    """Verba TTS hands out a session id with a plain POST but does not let other sites read the reply, so the local
+    page asks here. Only the id is returned; the audio streams from Verba to the browser."""
+    req = urllib.request.Request("https://verba-tts.suryatk.in/api/sessions", data=b"", method="POST",
+                                 headers={"User-Agent": "VVISA-Studio"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        j = json.loads(r.read().decode())
+    sid = str(j.get("id", ""))
+    if not re.fullmatch(r"[0-9a-f]{16,128}", sid):
+        raise RuntimeError("Verba TTS is not available right now.")
+    return {"id": sid}
+
+
 def oauth_relay(kind, raw, origin):
     """Composio's sign-in server doesn't let browsers read its replies, so the two sign-in calls go through here.
     No secret or API key is involved: a fixed set of fields goes to one fixed address."""
@@ -593,6 +606,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"text": claude_ask(str(body.get("system", ""))[:4000], user, str(body.get("model", "sonnet")))})
             if path == "/api/claude/login":
                 return self._json(200, claude_login())
+            if path == "/api/verba/session":
+                return self._json(200, verba_session())
             if path == "/api/tts/edge":
                 audio = edge_speak(body.get("text"), body.get("voice"), body.get("rate", "+0%"), body.get("pitch", "+0Hz"))
                 return self._send(200, audio, "audio/mpeg")

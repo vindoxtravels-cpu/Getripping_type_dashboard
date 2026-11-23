@@ -9,6 +9,11 @@ const check = (name, ok, detail = "") => {
 const seen = [];
 globalThis.fetch = async (url, init) => {
   seen.push({ url: String(url), init });
+  if (String(url) === "https://verba-tts.suryatk.in/api/sessions")
+    return new Response(JSON.stringify({ id: "ab12".repeat(16) }), {
+      status: 201,
+      headers: { "content-type": "application/json" },
+    });
   if (String(url).endsWith("/oauth2/register"))
     return new Response(JSON.stringify({ client_id: "client_1" }), {
       status: 201,
@@ -63,6 +68,20 @@ r = await post(
   "application/json",
 );
 check("register refuses redirect addresses on other sites", r.status === 400);
+r = await post("/api/verba/session", "", "text/plain");
+check(
+  "the Verba TTS relay returns just a session id",
+  r.status === 200 &&
+    (await r.json()).id === "ab12".repeat(16) &&
+    seen.at(-1).url === "https://verba-tts.suryatk.in/api/sessions",
+);
+r = await call("/api/verba/session", {
+  method: "POST",
+  headers: { origin: "https://evil.example" },
+});
+check("the Verba relay refuses other sites", r.status === 403);
+r = await call("/api/verba/session");
+check("the Verba relay is POST only", r.status === 405);
 r = await post("/api/oauth/register", "{nope", "application/json");
 check("register refuses bad JSON", r.status === 400);
 

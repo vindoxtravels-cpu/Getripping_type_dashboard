@@ -92,9 +92,40 @@ async function relay(req, url) {
   });
 }
 
+/* Verba TTS (https://suryatk.in/verba-tts) hands out a session id with a plain POST, but its server does not let other
+ * sites read the reply. This relay makes that one call and returns just the id; the audio itself then streams straight
+ * from Verba to the browser over a WebSocket. Nothing is stored and no key is involved. */
+async function verbaSession(req, url) {
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  if (
+    req.headers.get("origin") !== url.origin ||
+    req.headers.get("sec-fetch-site") === "cross-site"
+  )
+    return json({ error: "Forbidden" }, 403);
+  const up = await fetch("https://verba-tts.suryatk.in/api/sessions", {
+    method: "POST",
+  });
+  let j = null;
+  try {
+    j = await up.json();
+  } catch (e) {
+    /* not json */
+  }
+  if (!up.ok || !j || !/^[0-9a-f]{16,128}$/.test(String(j.id)))
+    return json({ error: "Verba TTS is not available right now." }, 502);
+  return json({ id: j.id });
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if (url.pathname === "/api/verba/session") {
+      try {
+        return await verbaSession(req, url);
+      } catch (e) {
+        return json({ error: "Verba TTS is not available right now." }, 502);
+      }
+    }
     if (url.pathname.startsWith("/api/oauth/")) {
       try {
         return await relay(req, url);
