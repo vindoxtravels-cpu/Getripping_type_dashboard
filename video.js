@@ -795,6 +795,7 @@
       duration: t,
       handle,
       title: sc.title,
+      footage: o.footage || null,
       seed: hashStr(sc.title + "|" + sc.blocks.map((b) => b.text).join("|")),
     };
   }
@@ -4553,9 +4554,14 @@
       left = s.dur - stx,
       exit = clamp(1 - left / 0.28);
     ctx.save();
-    ctx.globalAlpha *= 1 - exit;
+    ctx.globalAlpha *=
+      (1 - exit) *
+      (p.footage
+        ? Math.max(0.2, Math.min(1, (p.footage.opacity || 80) / 100))
+        : 1);
     ctx.translate(0, -exit * 24);
-    if (on.includes("props")) drawProps(ctx, id, sk, th, ta, stx, sc);
+    if (on.includes("props") && !p.footage)
+      drawProps(ctx, id, sk, th, ta, stx, sc);
     comp.slots.forEach(([k, x, y, w, h], i) => {
       const d = 0.1 + i * 0.2,
         raw = clamp((stx - d) / 0.55),
@@ -5005,6 +5011,87 @@
     CLIPV.clear();
   };
 
+  /* ---------- your own footage: plays underneath the whole video, the graphics sit on top of it ---------- */
+  const FOOT = new Map();
+  function footEl(f) {
+    let e = FOOT.get(f.url);
+    if (!e) {
+      const el = document.createElement("video");
+      el.muted = true;
+      el.defaultMuted = true;
+      el.playsInline = true;
+      el.preload = "auto";
+      el.src = f.url;
+      e = { v: el, src: null, on: false };
+      FOOT.set(f.url, e);
+    }
+    return e;
+  }
+  /** Draw the footage for time t. Always returns true (black while it loads). */
+  function drawFootage(ctx, p, t, fx) {
+    const f = p.footage,
+      e = footEl(f),
+      v = e.v,
+      dur = v.duration && isFinite(v.duration) ? v.duration : f.duration || 1,
+      want = (t + (f.start || 0)) % dur;
+    e.on = true;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, W, H);
+    if (v.readyState < 2) {
+      v.play().catch(() => {});
+      return true;
+    }
+    if (Math.abs(v.currentTime - want) > 0.4) {
+      try {
+        v.currentTime = want;
+      } catch (x) {
+        /* not seekable yet */
+      }
+    }
+    if (v.paused) v.play().catch(() => {});
+    const vw = v.videoWidth || W,
+      vh = v.videoHeight || H,
+      k =
+        fx.clipfit === "full"
+          ? Math.min(W / vw, H / vh)
+          : Math.max(W / vw, H / vh);
+    ctx.drawImage(v, (W - vw * k) / 2, (H - vh * k) / 2, vw * k, vh * k);
+    if (f.scrim > 0) {
+      ctx.fillStyle = `rgba(0,0,0,${Math.min(0.8, f.scrim / 100)})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    return true;
+  }
+  const footPause = () =>
+    FOOT.forEach((e) => {
+      e.on = false;
+      e.v.pause();
+    });
+  const footSweep = () =>
+    FOOT.forEach((e) => {
+      if (!e.on && !e.v.paused) e.v.pause();
+      e.on = false;
+    });
+  function footRelease() {
+    FOOT.forEach((e) => {
+      e.v.pause();
+      e.v.removeAttribute("src");
+      e.v.load();
+    });
+    FOOT.clear();
+  }
+  /** Send the footage's own sound into the recording (quieter under a voice-over). */
+  function footAudio(ac, dest, p, duck) {
+    const e = footEl(p.footage);
+    e.v.muted = false;
+    e.v.volume = 1;
+    if (!e.src) e.src = ac.createMediaElementSource(e.v);
+    const g = ac.createGain();
+    g.gain.value = duck ? 0.3 : 0.7;
+    e.src.connect(g);
+    g.connect(dest);
+  }
+
   /* ---------- one frame ---------- */
   /* every other scene in the opposite colours (light and dark scenes taking turns) */
   const invertTheme = (th) => Object.assign({}, th, { bg: th.fg, fg: th.bg });
@@ -5015,6 +5102,7 @@
     } finally {
       p.theme = real; // a scene may have drawn with swapped colours
       clipsEnd();
+      footSweep();
     }
   }
   function drawFrame(ctx, p, tt) {
@@ -5121,9 +5209,13 @@
     ctx.rotate(crot + trot);
     ctx.scale(zoom * (trot ? tzoom : 1), zoom * (trot ? tzoom : 1));
     ctx.translate(-W / 2 + tx, -H / 2 + ty);
-    if (!(s.clip && fx.clips !== false && drawClip(ctx, s, st, fx.clipfit)))
+    const foot = p.footage ? drawFootage(ctx, p, t, fx) : false;
+    if (
+      !foot &&
+      !(s.clip && fx.clips !== false && drawClip(ctx, s, st, fx.clipfit))
+    )
       drawBg(ctx, p, ta, s);
-    if (!TOP_LAYOUT && !s.clip && !(fx.graphic === "auto" && s.gfx))
+    if (!foot && !TOP_LAYOUT && !s.clip && !(fx.graphic === "auto" && s.gfx))
       drawLook(ctx, p, t, s); // the templates' centrepieces would sit on top of a top caption
     if (fx.transition === "ring" && stx < 0.7) {
       const k = easeOutCubic(stx / 0.7);
@@ -5137,7 +5229,7 @@
     drawParticles(ctx, p, ta, stx);
     const scene = fx.graphic === "scene" && !s.clip,
       gfx = fx.graphic === "auto" && !s.clip && graphicOf(s);
-    if (fx.transition === "morph") drawMorphIn(ctx, p, s, stx, th);
+    if (fx.transition === "morph" && !foot) drawMorphIn(ctx, p, s, stx, th);
     if (scene) {
       ctx.save();
       try {
@@ -5768,6 +5860,7 @@
       stop() {
         alive = false;
         cancelAnimationFrame(raf);
+        footPause();
       },
     };
   }
@@ -6229,7 +6322,11 @@
     let ac = null,
       dest = null,
       voice = null;
-    const wantAudio = !!o.audioBuffer || o.music !== false || !!p.fx.sfx,
+    const wantAudio =
+        !!o.audioBuffer ||
+        o.music !== false ||
+        !!p.fx.sfx ||
+        !!(p.footage && p.footage.sound),
       AC = window.AudioContext || window.webkitAudioContext;
     if (wantAudio && AC) {
       ac = new AC();
@@ -6293,6 +6390,16 @@
         finish();
       });
     rec.start(200);
+    if (p.footage) {
+      const fe = footEl(p.footage);
+      try {
+        fe.v.currentTime = p.footage.start || 0;
+      } catch (x) {
+        /* not seekable yet */
+      }
+      fe.v.play().catch(() => {});
+      if (ac && dest && p.footage.sound) footAudio(ac, dest, p, !!voice);
+    }
     if (voice) voice.start(); // same moment as the video clock
     if (ac && dest && p.fx.sfx) scheduleCues(ac, dest, p);
     if (ac && dest && o.music !== false)
@@ -6300,9 +6407,9 @@
         ac,
         dest,
         p.duration,
-        o.audioBuffer ? 0.05 : 0.16,
+        o.audioBuffer || (p.footage && p.footage.sound) ? 0.05 : 0.16,
         p.seed,
-        moodOf(p.theme),
+        moodOf(p.theme, p.fx.mood),
       );
     const loop = () => {
       step();
@@ -6320,6 +6427,7 @@
       }
     }
     if (ac && ac.close) ac.close();
+    footRelease(); // the footage's sound is tied to this recording, so it gets a fresh player next time
     if (aborted) throw new Error("aborted");
     const type = rec.mimeType || mime || "video/webm";
     return {

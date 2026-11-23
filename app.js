@@ -427,6 +427,42 @@
   function invalidate(sc) {
     revokeVideo(sc.id);
     sc.prod = defaultProd();
+    ClipStore.removeRender(sc.id).catch(() => {}); // the saved copy no longer matches
+  }
+  /** Bring back finished videos saved in this browser. */
+  async function restoreRenders() {
+    try {
+      const ids = await ClipStore.renderIds();
+      let any = false;
+      for (const sc of S.scripts) {
+        if (!ids.includes(sc.id) || videoOf(sc)) continue;
+        const r = await ClipStore.getRender(sc.id);
+        if (!r || !r.blob) continue;
+        RT.set(
+          sc.id,
+          Object.assign(RT.get(sc.id) || {}, {
+            video: {
+              url: URL.createObjectURL(r.blob),
+              ext: r.ext || "webm",
+              size: r.blob.size,
+              duration: r.duration || 0,
+            },
+          }),
+        );
+        sc.prod = Object.assign(defaultProd(), {
+          status: "done",
+          steps: [2, 2, 2, 2],
+          render: 100,
+        });
+        any = true;
+      }
+      if (any) {
+        save();
+        if (onStage("production")) viewProduction();
+      }
+    } catch (e) {
+      /* storage blocked: videos just are not kept */
+    }
   }
 
   /* ---------- script library ---------- */
@@ -1601,6 +1637,7 @@
           (b.onclick = () => {
             if (!confirm("Delete this script?")) return;
             revokeVideo(b.dataset.rm);
+            ClipStore.removeRender(b.dataset.rm).catch(() => {});
             S.scripts = S.scripts.filter((x) => x.id !== b.dataset.rm);
             if (S.activeId === b.dataset.rm) S.activeId = null;
             save();
@@ -1659,7 +1696,7 @@
       /home|mother|amma|appa|father|kitchen|family|parents|dinner|refund|childhood|since/i,
     office: /agent|agency|consult|office|sharma|overseas|trial|fees?|policy/i,
   };
-  const clipMetas = () => ClipStore.loaded();
+  const clipMetas = () => ClipStore.loaded().filter((m) => !m.footage);
   const clipUse = (m) => Object.assign({ usable: ClipStore.usable(m) }, m);
   function clipPlanFor(sc) {
     if (!sc.clips || !sc.clips.length) return null;
@@ -1822,13 +1859,32 @@
   });
 
   const REFS = new Map(); // script id -> frames of a reference video (not saved)
+  /** The uploaded video for a script, once its file is ready: { url, duration, sound, opacity, scrim }. */
+  const footageFor = (sc) => {
+    const f = sc.footage;
+    if (!f) return null;
+    const m = ClipStore.loaded().find((c) => c.id === f.id),
+      url = ClipStore.urlOf(f.id);
+    return m && url
+      ? {
+          url,
+          duration: m.duration,
+          sound: f.sound !== false,
+          opacity: f.opacity || 80,
+          scrim: f.scrim == null ? 20 : f.scrim,
+          name: m.name,
+        }
+      : null;
+  };
   const planFor = (sc) => {
-    const vo = VO.get(sc.id);
+    const vo = VO.get(sc.id),
+      foot = footageFor(sc);
     return RV.plan(sc, {
-      clips: clipPlanFor(sc),
+      clips: foot ? null : clipPlanFor(sc),
+      footage: foot,
       handle: handle(),
       wps: wps(sc),
-      audioDuration: vo ? vo.duration : 0,
+      audioDuration: vo ? vo.duration : foot ? Math.min(foot.duration, 90) : 0,
       sceneDurations: vo && vo.sceneDurations,
     });
   };
@@ -1863,6 +1919,14 @@
   }
   function viewProduction() {
     const sc0 = active();
+    if (sc0.footage && !ClipStore.urlOf(sc0.footage.id))
+      ClipStore.list()
+        .then(() => ClipStore.ensure([sc0.footage.id]))
+        .then(() => {
+          if (ClipStore.urlOf(sc0.footage.id) && onStage("production"))
+            viewProduction();
+        })
+        .catch(() => {});
     if (S.format === "motion" && !sc0.motion) {
       applyMotion(sc0);
       invalidate(sc0);
@@ -1879,6 +1943,9 @@
         });
     }
     const sc = active(),
+      footMeta = sc.footage
+        ? ClipStore.loaded().find((c) => c.id === sc.footage.id)
+        : null,
       P = sc.prod,
       vo = VO.get(sc.id),
       v = videoOf(sc),
@@ -1965,6 +2032,18 @@
                 .join("")}</div></div>`,
           )
           .join("")}
+      </section>
+      <section class="panel footpanel">
+        <div class="ph"><h3>${svg("film2", 17)} Your video</h3><label class="btn sm filebtn" title="Add your own video: captions and graphics are laid over it">${svg("download", 14)} ${sc.footage ? "Replace video" : "Add video"}<input type="file" id="footFile" accept="video/*" hidden ${dis}></label></div>
+        ${
+          sc.footage && footMeta
+            ? `<div class="footcard"><img alt="" src="${esc(footMeta.thumb || "")}"><div><b>${esc(footMeta.name)}</b><small>${mmss(footMeta.duration)} · ${footMeta.w}×${footMeta.h}${footageFor(sc) ? "" : " · loading…"}</small></div><button type="button" class="linkbtn danger" id="footClear" ${dis}>Remove</button></div>
+        <div class="fxrow"><span>Graphics opacity</span><div class="seg" id="footOp">${[100, 80, 60, 40].map((n) => `<button type="button" data-op="${n}" class="${(sc.footage.opacity || 80) === n ? "on" : ""}" ${dis}>${n}%</button>`).join("")}</div></div>
+        <div class="fxrow"><span>Dim the video</span><div class="seg" id="footDim">${[0, 20, 35, 50].map((n) => `<button type="button" data-dim="${n}" class="${(sc.footage.scrim == null ? 20 : sc.footage.scrim) === n ? "on" : ""}" ${dis}>${n}%</button>`).join("")}</div></div>
+        <div class="switches"><label class="switch"><input type="checkbox" id="footSound" ${sc.footage.sound !== false ? "checked" : ""} ${dis}><span class="knob"></span><span>Keep the video's own sound</span></label></div>`
+            : `<p class="muted small">Add your own video and the studio lays captions and see-through graphics over it, timed to your script. The result is as long as your video (up to 90 seconds) unless you add a voice-over.</p>`
+        }
+        <p class="muted small">Stored only in this browser: your video and your finished renders are kept on this device and never uploaded (they are lost if you clear this site's data). Press Download on a finished video to save a copy to your computer.</p>
       </section>
       <section class="panel clipspanel">
         <div class="ph"><h3>${svg("film2", 17)} Video clips</h3><div class="row"><button type="button" class="btn sm" id="clipsManage">Manage clips (${clipMetas().length})</button><button type="button" class="btn sm primary" id="clipsMatch" ${dis}>${svg("sparkles", 14)} Match scenes</button></div></div>
@@ -2068,6 +2147,62 @@
           ),
         );
     if (gN) gN.onclick = () => change(() => setGfx(sc.style.fx, []));
+    const ff = $("#footFile");
+    if (ff)
+      ff.onchange = async () => {
+        const file = ff.files && ff.files[0];
+        if (!file) return;
+        toast("Adding your video…");
+        try {
+          const m = await ClipStore.add(file, { footage: true });
+          if (sc.footage) await ClipStore.remove(sc.footage.id);
+          sc.footage = { id: m.id, sound: true, opacity: 80, scrim: 20 };
+          await ClipStore.ensure([m.id]);
+          const fx = sc.style.fx;
+          if (fx.graphic === "none")
+            setGfx(
+              fx,
+              RV.GFX.map((g) => g[0]),
+            );
+          fx.outline = true; // captions stay readable over real footage
+          invalidate(sc);
+          save();
+          toast("Video added · " + mmss(m.duration));
+          viewProduction();
+        } catch (err) {
+          toast(err.message);
+        }
+      };
+    const fc = $("#footClear");
+    if (fc)
+      fc.onclick = async () => {
+        const id = sc.footage && sc.footage.id;
+        sc.footage = null;
+        invalidate(sc);
+        save();
+        if (id) await ClipStore.remove(id).catch(() => {});
+        viewProduction();
+      };
+    $$("#footOp [data-op]").forEach(
+      (b) =>
+        (b.onclick = () =>
+          change(() => {
+            sc.footage.opacity = +b.dataset.op;
+          })),
+    );
+    $$("#footDim [data-dim]").forEach(
+      (b) =>
+        (b.onclick = () =>
+          change(() => {
+            sc.footage.scrim = +b.dataset.dim;
+          })),
+    );
+    const fs = $("#footSound");
+    if (fs)
+      fs.onchange = () =>
+        change(() => {
+          sc.footage.sound = fs.checked;
+        });
     const gS = $("#gfxShuffle");
     if (gS)
       gS.onclick = () =>
@@ -2600,6 +2735,10 @@
       size: res.blob.size,
       duration: res.duration,
     };
+    ClipStore.saveRender(sc.id, res.blob, {
+      ext: res.ext,
+      duration: res.duration,
+    }).catch(() => {});
     P.steps = [2, 2, 2, 2];
     P.render = 100;
     P.status = "done";
@@ -4672,6 +4811,7 @@
       sc.style.fx.graphic = sc.motion ? "scene" : "none";
   });
   buildNav();
+  restoreRenders();
   {
     const v = $("#view");
     v.classList.add("enter");

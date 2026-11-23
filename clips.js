@@ -1,4 +1,5 @@
-/* Your cartoon clip library. Videos are stored in this browser (IndexedDB), never uploaded anywhere. Each clip has a
+/* Your cartoon clip library, your own footage, and your finished renders. Everything is stored in this browser
+ * (IndexedDB), never uploaded anywhere. Each clip has a
  * setting (beach, metro, street…), a pose and a description. Claude can watch a clip and fill those in; you can edit them.
  * The Studio then picks clips for the scenes of a script automatically.
  */
@@ -6,7 +7,8 @@
   "use strict";
   const DB = "reel-studio-clips",
     META = "meta",
-    BLOB = "blobs";
+    BLOB = "blobs",
+    RENDER = "renders";
   let dbp = null;
   const SETTINGS = [
     "beach",
@@ -29,14 +31,15 @@
     dbp = new Promise((res, rej) => {
       let rq;
       try {
-        rq = indexedDB.open(DB, 1);
+        rq = indexedDB.open(DB, 2);
       } catch (e) {
         rej(new Error("This browser blocks storage for clips."));
         return;
       }
       rq.onupgradeneeded = () => {
-        rq.result.createObjectStore(META, { keyPath: "id" });
-        rq.result.createObjectStore(BLOB, { keyPath: "id" });
+        for (const n of [META, BLOB, RENDER])
+          if (!rq.result.objectStoreNames.contains(n))
+            rq.result.createObjectStore(n, { keyPath: "id" });
       };
       rq.onsuccess = () => res(rq.result);
       rq.onerror = () => rej(new Error("Could not open the clip library."));
@@ -107,6 +110,16 @@
       };
       v.onerror = () => done({ duration: 0, thumb: "" });
       v.onloadeddata = () => {
+        /* a recording from a browser (WebM) reports no length until it is seeked to the end */
+        if (!isFinite(v.duration) && !v.dataset.tried) {
+          v.dataset.tried = "1";
+          v.onseeked = () => {
+            v.onseeked = null;
+            v.onloadeddata();
+          };
+          v.currentTime = 1e9;
+          return;
+        }
         const dur = isFinite(v.duration) ? v.duration : 0;
         v.currentTime = Math.min(1, Math.max(0, dur * 0.1));
         v.onseeked = () => {
@@ -130,7 +143,7 @@
       };
     });
   }
-  async function add(file) {
+  async function add(file, opts) {
     if (
       !/^video\//.test(file.type) &&
       !/\.(mp4|mov|webm|m4v)$/i.test(file.name)
@@ -156,8 +169,11 @@
       pose: "standing",
       desc: "",
       tags: [],
-      trimEnd: /vvisas|v-visa/i.test(file.name) ? 5.5 : 0, // the V-VISAS end card is not scene footage
-      trimStart: /vvisas|v-visa/i.test(file.name) ? 4.5 : 0, // a title burnt into the first seconds
+      footage: !!(opts && opts.footage),
+      trimEnd:
+        !(opts && opts.footage) && /vvisas|v-visa/i.test(file.name) ? 5.5 : 0, // the V-VISAS end card is not scene footage
+      trimStart:
+        !(opts && opts.footage) && /vvisas|v-visa/i.test(file.name) ? 4.5 : 0, // a title burnt into the first seconds
       analysed: false,
       created: Date.now(),
     };
@@ -193,6 +209,26 @@
     );
     return r ? r.blob : null;
   }
+  /* finished videos, kept so they are still here after a reload */
+  async function saveRender(id, blob, info) {
+    await tx([RENDER], "readwrite", (t) => {
+      t.objectStore(RENDER).put({
+        id,
+        blob,
+        ext: info && info.ext,
+        duration: info && info.duration,
+        at: Date.now(),
+      });
+    });
+  }
+  const getRender = (id) =>
+    tx([RENDER], "readonly", (t) => req(t.objectStore(RENDER).get(id)));
+  const removeRender = (id) =>
+    tx([RENDER], "readwrite", (t) => {
+      t.objectStore(RENDER).delete(id);
+    });
+  const renderIds = () =>
+    tx([RENDER], "readonly", (t) => req(t.objectStore(RENDER).getAllKeys()));
   /** Object URLs for the given clip ids (created once and kept). */
   async function ensure(ids) {
     for (const id of ids) {
@@ -219,6 +255,10 @@
     urlOf,
     usable,
     first,
+    saveRender,
+    getRender,
+    removeRender,
+    renderIds,
     SETTINGS,
     POSES,
   };

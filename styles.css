@@ -3810,3 +3810,39 @@ html {
     transition: none;
   }
 }
+
+/* your own footage */
+.footcard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+}
+.footcard img {
+  width: 54px;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 10px;
+  background: var(--glass2);
+  flex: none;
+}
+.footcard div {
+  flex: 1;
+  min-width: 0;
+}
+.footcard b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.footcard small {
+  color: var(--muted);
+}
+.footpanel .fxrow {
+  margin-top: 6px;
+}
