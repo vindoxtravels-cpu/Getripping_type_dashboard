@@ -564,7 +564,16 @@
       "qwen",
     ];
     const rows = (j.data || [])
-      .filter((m) => m && m.id && !/:extended$/.test(m.id))
+      .filter(
+        (m) =>
+          m &&
+          m.id &&
+          !/:extended$/.test(m.id) &&
+          /* chat models only: music, image and audio generators also list a price of zero */
+          (!m.architecture ||
+            !Array.isArray(m.architecture.output_modalities) ||
+            m.architecture.output_modalities.every((x) => x === "text")),
+      )
       .map((m) => {
         const mods = (m.architecture && m.architecture.input_modalities) || [];
         return {
