@@ -1784,6 +1784,17 @@
     sc.humour = true;
   }
 
+  /** The graphics ticked for a script: none unless the scene composer is on. */
+  const gfxOn = (fx) =>
+    fx.graphic !== "scene"
+      ? []
+      : Array.isArray(fx.gset) && fx.gset.length
+        ? fx.gset
+        : RV.GFX.map((g) => g[0]);
+  function setGfx(fx, list) {
+    fx.gset = list;
+    fx.graphic = list.length ? "scene" : "none";
+  }
   /** What Claude is told about every effect, so the AI director can use all of them well. */
   const DIRECTOR_CATALOG = () => ({
     motifs: RV.MOTIFS,
@@ -1926,8 +1937,13 @@
               `<button type="button" class="chip btnchip" data-preset="${n}" ${dis}>${n}</button>`,
           )
           .join("")}</div></div>
-        ${seg("layout", "Caption position")}${seg("mark", "Emphasis")}${seg("annot", "Annotations")}${seg("graphic", "Motion graphics")}${seg("orbit", "Orbit")}${speedRow()}${seg("look", "Film look")}${seg("caption", "Captions")}${seg("transition", "Transitions")}${seg("camera", "Camera")}${seg("particles", "Particles")}
+        ${seg("layout", "Caption position")}${seg("mark", "Emphasis")}${seg("annot", "Annotations")}${seg("orbit", "Orbit")}${speedRow()}${seg("look", "Film look")}${seg("caption", "Captions")}${seg("transition", "Transitions")}${seg("camera", "Camera")}${seg("particles", "Particles")}
         <div class="switches">${RV.SWITCHES.map(([k, l]) => sw(k, l)).join("")}</div>
+      </section>
+      <section class="panel gfxpanel">
+        <div class="ph"><h3>Graphics</h3><div class="row"><button type="button" class="btn sm" id="gfxAll" ${dis}>All</button><button type="button" class="btn sm" id="gfxNone" ${dis}>None</button></div></div>
+        <p class="muted small">Tick the graphics you want. Each line gets a mix of them in the style of your template, and no two neighbouring scenes repeat.</p>
+        <div class="switches">${RV.GFX.map(([k, l]) => `<label class="switch"><input type="checkbox" data-gfx="${k}" ${gfxOn(fx).includes(k) ? "checked" : ""} ${dis}><span class="knob"></span><span>${esc(l)}</span></label>`).join("")}</div>
       </section>
       <section class="panel clipspanel">
         <div class="ph"><h3>${svg("film2", 17)} Video clips</h3><div class="row"><button type="button" class="btn sm" id="clipsManage">Manage clips (${clipMetas().length})</button><button type="button" class="btn sm primary" id="clipsMatch" ${dis}>${svg("sparkles", 14)} Match scenes</button></div></div>
@@ -2007,6 +2023,30 @@
             sc.style.fx[b.parentElement.dataset.fx] = b.dataset.v;
           })),
     );
+    $$("[data-gfx]").forEach(
+      (i) =>
+        (i.onchange = () =>
+          change(() => {
+            const cur = new Set(gfxOn(sc.style.fx));
+            if (i.checked) cur.add(i.dataset.gfx);
+            else cur.delete(i.dataset.gfx);
+            setGfx(
+              sc.style.fx,
+              RV.GFX.map((g) => g[0]).filter((k) => cur.has(k)),
+            );
+          })),
+    );
+    const gA = $("#gfxAll"),
+      gN = $("#gfxNone");
+    if (gA)
+      gA.onclick = () =>
+        change(() =>
+          setGfx(
+            sc.style.fx,
+            RV.GFX.map((g) => g[0]),
+          ),
+        );
+    if (gN) gN.onclick = () => change(() => setGfx(sc.style.fx, []));
     $$("[data-fxsw]").forEach(
       (i) =>
         (i.onchange = () =>
@@ -4525,9 +4565,9 @@
   addEventListener("resize", moveGlider);
   S.scripts.forEach((sc) => {
     if (sc.prod.status === "running") sc.prod = defaultProd();
-    /* graphics are part of the Motion graphics format only: other templates keep their own look */
-    if (sc.style && sc.style.fx && sc.style.fx.graphic === "auto" && !sc.motion)
-      sc.style.fx.graphic = "none";
+    /* graphics belong to the Motion graphics format (or to ticked graphics): other templates keep their own look */
+    if (sc.style && sc.style.fx && sc.style.fx.graphic === "auto")
+      sc.style.fx.graphic = sc.motion ? "scene" : "none";
   });
   buildNav();
   {

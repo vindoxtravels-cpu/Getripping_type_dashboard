@@ -3091,72 +3091,6 @@
   };
   const SCENE_STOP =
     /^(this|that|with|from|have|will|your|they|them|then|than|what|when|just|into|about|every|which|there|their|would|could|should|really|because|instead|more|most|some|much|very|like|here|only|giving|being|doing|going|making)$/i;
-  function sceneOf(s) {
-    if (s.scene) return s.scene;
-    const t = s.text,
-      cl = t.replace(/[^\w$%.,'\s-]/g, ""),
-      ws = s.ws.map((w) => w.replace(/[^\w$%]/g, ""));
-    let kIdx = -1,
-      kLen = 0;
-    ws.forEach((w, i) => {
-      if (w.length >= 4 && !SCENE_STOP.test(w) && w.length > kLen) {
-        kLen = w.length;
-        kIdx = i;
-      }
-    });
-    const from = Math.max(0, (kIdx < 0 ? 0 : kIdx) - 1),
-      note = s.ws
-        .slice(from, from + 4)
-        .join(" ")
-        .replace(/[.,!?;:]+$/, "");
-    let dial = null;
-    const tm = cl.match(
-      /(\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|thirty|sixty)\s*(minutes?|mins?|hours?|days?|weeks?|months?|seconds?|secs?)/i,
-    );
-    if (tm) {
-      const n = NUMW[tm[1].toLowerCase()] || +tm[1],
-        u = tm[2].toLowerCase();
-      dial = /^min/.test(u)
-        ? { text: n + ":00", sub: "MIN" }
-        : /^sec/.test(u)
-          ? { text: "0:" + String(n).padStart(2, "0"), sub: "SEC" }
-          : {
-              text: n + u.charAt(0).toUpperCase(),
-              sub: u.replace(/s$/, "").toUpperCase(),
-            };
-    } else {
-      const g = graphicOf(s);
-      if (g && g.kind === "stat")
-        dial = {
-          text:
-            g.pre +
-            (g.value % 1
-              ? g.value.toFixed(1)
-              : g.value.toLocaleString("en-US")) +
-            g.suf,
-          sub: g.label || "",
-          frac: g.suf === "%" ? g.ring : 0.78,
-        };
-    }
-    const chips = statsOf(s)
-      .slice(0, 3)
-      .map((x) => ({ v: x.v, l: x.l }));
-    const keys = ws
-      .filter((w) => w.length >= 4 && !SCENE_STOP.test(w))
-      .sort((a, b) => b.length - a.length);
-    for (let i = 0; chips.length < 3 && i < keys.length; i++)
-      if (!chips.some((c) => c.l.toLowerCase() === keys[i].toLowerCase()))
-        chips.push({ v: "★", l: keys[i].toUpperCase().slice(0, 12) });
-    const grow = GROWTH_RE.test(t) && !dial;
-    return (s.scene = {
-      note: note || shortWords(t, 4),
-      idea: "Idea #" + (s.index + 1),
-      dial,
-      chips,
-      grow,
-      key: kIdx < 0 ? "" : ws[kIdx].toUpperCase(),
-    });
-  }
   const pop = (stx, d, len) => easeOutBack(clamp((stx - d) / (len || 0.45)));
   function wob(seed, amp) {
     return (rnd(seed) - 0.5) * 2 * amp;
@@ -3496,116 +3430,6 @@
     }
     ctx.restore();
   }
-  function drawDial(ctx, id, sk, th, cx, cy, R, ta, stx, s, sc) {
-    const d = sc.dial,
-      text = d ? d.text : clockText(Math.max(0, s.dur - stx)),
-      sub = d ? d.sub : "",
-      frac = d && d.frac ? d.frac : clamp(stx / Math.max(1, s.dur)),
-      ink = sk.ink;
-    ctx.save();
-    ctx.translate(cx, cy);
-    if (id === "comic") {
-      ctx.fillStyle = "#ef4444";
-      ctx.strokeStyle = "#111";
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      for (let i = 0; i < 20; i++) {
-        const a = (i / 20) * 6.2832 + ta * 0.2,
-          r = i % 2 ? R * 0.95 : R * 1.25;
-        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-    if (id === "clay" || id === "paper" || id === "marker" || id === "ui") {
-      ctx.fillStyle =
-        id === "clay"
-          ? "#d9533a"
-          : id === "paper"
-            ? "#c0392b"
-            : id === "marker"
-              ? "#2563eb"
-              : "#6366f1";
-      rr(ctx, -16, -R - 34, 32, 26, 6);
-      ctx.fill();
-    }
-    if (sk.dial) {
-      ctx.shadowColor = id === "ui" ? "rgba(15,23,42,.2)" : "rgba(0,0,0,.25)";
-      ctx.shadowBlur = id === "retro" ? 0 : 18;
-      ctx.shadowOffsetY = id === "retro" ? 0 : 8;
-      ctx.fillStyle = sk.dial;
-      ctx.beginPath();
-      if (id === "pixel") ctx.rect(-R, -R, 2 * R, 2 * R);
-      else ctx.arc(0, 0, R, 0, 6.3);
-      ctx.fill();
-      ctx.shadowColor = "transparent";
-    }
-    ctx.lineCap = id === "pixel" ? "butt" : "round";
-    ctx.lineWidth =
-      id === "chalk" || id === "marker" ? 7 : id === "clay" ? 20 : 14;
-    ctx.strokeStyle = rgba(sk.ring, id === "chalk" ? 0.9 : 0.25);
-    if (id === "retro") {
-      ctx.shadowColor = sk.ring;
-      ctx.shadowBlur = 14;
-    }
-    ctx.beginPath();
-    if (id === "pixel") ctx.rect(-R, -R, 2 * R, 2 * R);
-    else ctx.arc(0, 0, R - 8, 0, 6.3);
-    ctx.stroke();
-    ctx.strokeStyle = sk.ring;
-    ctx.beginPath();
-    if (id === "pixel") {
-      ctx.rect(-R, -R, 2 * R * clamp(frac), 8);
-    } else
-      ctx.arc(
-        0,
-        0,
-        R - 8,
-        -Math.PI / 2,
-        -Math.PI / 2 + 6.2832 * clamp(frac) * easeOutCubic(clamp(stx / 1.2)),
-      );
-    ctx.stroke();
-    ctx.shadowColor = "transparent";
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * 6.2832 + (id === "comic" ? 0 : ta * 0.15);
-      ctx.strokeStyle = rgba(ink, 0.45);
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(Math.cos(a) * (R - 34), Math.sin(a) * (R - 34));
-      ctx.lineTo(Math.cos(a) * (R - 24), Math.sin(a) * (R - 24));
-      ctx.stroke();
-    }
-    ctx.shadowColor = id === "retro" ? sk.ring : "transparent";
-    ctx.shadowBlur = id === "retro" ? 16 : 0;
-    sText(
-      ctx,
-      text,
-      0,
-      sub ? -8 : 0,
-      64,
-      id === "retro" ? "#22d3ee" : ink,
-      "center",
-      sk.font,
-      900,
-      R * 1.35,
-    );
-    ctx.shadowColor = "transparent";
-    if (sub)
-      sText(
-        ctx,
-        sub,
-        0,
-        40,
-        22,
-        rgba(ink, 0.7),
-        "center",
-        sk.font,
-        800,
-        R * 1.2,
-      );
-    ctx.restore();
-  }
   function drawCheck(ctx, id, sk, th, cx, cy, S, stx) {
     const p = clamp(stx / 0.6),
       pts = [
@@ -3663,45 +3487,175 @@
     }
     ctx.restore();
   }
-  function drawScene(ctx, p, s, ta, stx, th) {
-    const id = SKIN_OF[th.name] || "flat",
-      sk = SKINS[id] || {
-        note: rgba(th.fg, 0.08),
-        ink: th.fg,
-        chips: [null, null, null],
-        dial: rgba(th.fg, 0.06),
-        ring: th.ac,
-        ok: th.ac,
-        font: FONT,
-      },
+  /* ---------- the graphics a user can tick on or off; each draws itself into any rectangle ---------- */
+  const GFX = [
+    ["counter", "Counting number", "hero"],
+    ["bars", "Bar chart", "hero"],
+    ["trend", "Trend line", "hero"],
+    ["steps", "Numbered steps", "hero"],
+    ["compare", "Versus cards", "hero"],
+    ["callout", "Big callout", "hero"],
+    ["flow", "Morphing shape", "hero"],
+    ["note", "Note card", "small"],
+    ["check", "Check mark", "small"],
+    ["chips", "Stat chips", "small"],
+    ["meter", "Meters", "small"],
+    ["quote", "Quote", "small"],
+    ["tag", "Tag", "small"],
+    ["props", "Style props", "bg"],
+  ];
+  const GFX_IDS = GFX.map((g) => g[0]);
+  const GFX_HERO = GFX.filter((g) => g[2] === "hero").map((g) => g[0]);
+  const GFX_SMALL = GFX.filter((g) => g[2] === "small").map((g) => g[0]);
+  const gset = (fx) =>
+    Array.isArray(fx.gset) && fx.gset.length
+      ? fx.gset.filter((x) => GFX_IDS.includes(x))
+      : GFX_IDS;
+  /** What a line gives the graphics: numbers, a split for versus, steps, growth, key words. */
+  function sceneOf(s) {
+    if (s.scene) return s.scene;
+    const t = s.text,
+      cl = t.replace(/[^\w$%.,'\s-]/g, ""),
+      ws = s.ws.map((w) => w.replace(/[^\w$%]/g, ""));
+    let kIdx = -1,
+      kLen = 0;
+    ws.forEach((w, i) => {
+      if (w.length >= 4 && !SCENE_STOP.test(w) && w.length > kLen) {
+        kLen = w.length;
+        kIdx = i;
+      }
+    });
+    const from = Math.max(0, (kIdx < 0 ? 0 : kIdx) - 1),
+      note = s.ws
+        .slice(from, from + 4)
+        .join(" ")
+        .replace(/[.,!?;:]+$/, "");
+    let num = null;
+    const tm = cl.match(
+      /(\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|thirty|sixty)\s*(minutes?|mins?|hours?|days?|weeks?|months?|years?|seconds?|secs?)/i,
+    );
+    const g = graphicOf(s);
+    if (g && g.kind === "stat")
+      num = {
+        value: g.value,
+        pre: g.pre,
+        suf: g.suf,
+        frac: g.suf === "%" ? g.ring : 0.78,
+        label: g.label || "",
+      };
+    else if (tm) {
+      const n = NUMW[tm[1].toLowerCase()] || +tm[1];
+      num = {
+        value: n,
+        pre: "",
+        suf: "",
+        frac: 0.7,
+        label: tm[2].toUpperCase(),
+      };
+    }
+    const chips = statsOf(s)
+      .slice(0, 3)
+      .map((x) => ({ v: x.v, l: x.l }));
+    const keys = ws
+      .filter((w) => w.length >= 4 && !SCENE_STOP.test(w))
+      .sort((a, b) => b.length - a.length);
+    for (let i = 0; chips.length < 3 && i < keys.length; i++)
+      if (!chips.some((c) => c.l.toLowerCase() === keys[i].toLowerCase()))
+        chips.push({ v: "★", l: keys[i].toUpperCase().slice(0, 12) });
+    const items = t
+      .split(/[,;]|\band\b|\bthen\b|\bnext\b|\bfinally\b|\.\s+/i)
+      .map((x) => shortWords(x, 4))
+      .filter((x) => x.length > 1)
+      .slice(0, 3);
+    const cmp = t.split(
+      /\b(?:vs\.?|versus|instead of|rather than|compared to|but|not)\b/i,
+    );
+    const compare =
+      cmp.length >= 2 && cmp[0].trim() && cmp[1].trim()
+        ? { a: shortWords(cmp[0], 3, true), b: shortWords(cmp[1], 3) }
+        : null;
+    const quote = shortWords(
+      s.ws.slice(Math.max(0, from - 1), from + 6).join(" "),
+      6,
+    );
+    return (s.scene = {
+      note: note || shortWords(t, 4),
+      idea: "Idea #" + (s.index + 1),
+      num,
+      chips,
+      items: items.length >= 2 ? items : null,
+      compare,
+      quote,
+      grow: GROWTH_RE.test(t),
+      key: kIdx < 0 ? "" : ws[kIdx].toUpperCase(),
+      keys: keys.slice(0, 3).map((x) => x.toUpperCase()),
+    });
+  }
+  /** Which graphics this scene uses: one big one and two small ones, different from the scene before. */
+  function composeOf(p, s) {
+    if (s.comp) return s.comp;
+    const on = gset(p.fx),
       sc = sceneOf(s),
-      seed = s.index * 7 + 3;
-    ctx.save();
-    drawProps(ctx, id, sk, th, ta, stx, sc);
-    /* note card */
-    {
-      const e = pop(stx, 0.1),
-        x = 50,
-        y = 500,
-        w = 330,
-        h = 205;
-      ctx.save();
-      ctx.translate(x + w / 2, y + h / 2 + Math.sin(ta * 1.1) * 4);
-      ctx.rotate(-0.06 + (1 - Math.min(1, e)) * -0.4);
-      ctx.scale(Math.max(0.01, e), Math.max(0.01, e));
-      ctx.translate(-w / 2, -h / 2);
-      surf(ctx, id, 0, 0, w, h, sk.note, th, seed);
+      prev = s.index > 0 ? composeOf(p, p.scenes[s.index - 1]) : null,
+      i = s.index;
+    const heroOk = (h) =>
+      on.includes(h) &&
+      (h !== "counter" || sc.num) &&
+      (h !== "steps" || sc.items) &&
+      (h !== "compare" || sc.compare) &&
+      (h !== "bars" || true);
+    const want = [];
+    if (sc.num) want.push("counter");
+    if (sc.compare) want.push("compare");
+    if (sc.grow) want.push("bars", "trend");
+    if (sc.items) want.push("steps");
+    if (s.type === "hook") want.push("callout");
+    const pool = GFX_HERO.filter(heroOk);
+    let hero = null;
+    const fresh = (h) => !prev || prev.hero !== h;
+    hero =
+      want.find((h) => heroOk(h) && fresh(h)) ||
+      pool.filter(fresh)[i % Math.max(1, pool.filter(fresh).length)] ||
+      pool[0] ||
+      null;
+    const smallPool = GFX_SMALL.filter((x) => on.includes(x));
+    const used = prev ? prev.smalls : [];
+    const prefer = [];
+    if (sc.chips.length && sc.chips[0].v !== "★") prefer.push("chips");
+    if (s.type !== "hook") prefer.push("check");
+    const cand = smallPool.filter((x) => !used.includes(x));
+    const rest = (cand.length >= 2 ? cand : smallPool).slice();
+    const smalls = [];
+    prefer.forEach((x) => {
+      if (rest.includes(x) && smalls.length < 2 && !used.includes(x))
+        smalls.push(x);
+    });
+    for (let k = 0; smalls.length < 2 && k < rest.length; k++) {
+      const x = rest[(i + k) % rest.length];
+      if (!smalls.includes(x)) smalls.push(x);
+    }
+    return (s.comp = { hero, smalls });
+  }
+  const sceneEase = (stx, d, len) =>
+    easeOutBack(clamp((stx - d) / (len || 0.45)));
+  /** Draw one graphic into the rectangle (x, y, w, h). */
+  function drawModule(ctx, kind, id, sk, th, x, y, w, h, ta, stx, s, sc, seed) {
+    const ink = sk.ink,
+      cx = x + w / 2,
+      cy = y + h / 2;
+    if (kind === "note") {
+      surf(ctx, id, x, y, w, h, sk.note, th, seed);
       sText(
         ctx,
         sc.idea,
-        w / 2,
-        34,
-        22,
-        rgba(sk.ink, 0.6),
+        cx,
+        y + h * 0.17,
+        Math.max(14, h * 0.1),
+        rgba(ink, 0.6),
         "center",
         sk.font,
         800,
-        w - 40,
+        w - 30,
       );
       const lines = [];
       let cur = "";
@@ -3712,106 +3666,545 @@
         } else cur = (cur + " " + wd).trim();
       });
       if (cur) lines.push(cur);
+      const fs = Math.min(34, h * 0.17);
       lines
         .slice(0, 3)
-        .forEach((ln, i, a) =>
+        .forEach((ln, i2, a) =>
           sText(
             ctx,
             ln,
-            w / 2,
-            100 + (i - (a.length - 1) / 2) * 40,
-            34,
-            sk.ink,
+            cx,
+            cy + h * 0.08 + (i2 - (a.length - 1) / 2) * fs * 1.2,
+            fs,
+            ink,
             "center",
             sk.font,
             800,
-            w - 36,
+            w - 30,
           ),
         );
-      ctx.restore();
-    }
-    /* dial */
-    {
-      const e = pop(stx, 0.25);
-      ctx.save();
-      ctx.translate(545, 600);
-      ctx.scale(Math.max(0.01, e), Math.max(0.01, e));
-      ctx.translate(-545, -600);
-      drawDial(
-        ctx,
-        id,
-        sk,
-        th,
-        545,
-        600 + Math.sin(ta * 1.3 + 1) * 4,
-        108,
-        ta,
-        stx,
-        s,
-        sc,
-      );
-      ctx.restore();
-    }
-    /* check, or rising bars for growth lines */
-    {
-      const cx = 175,
-        cy = 830;
-      if (sc.grow) {
-        const base = cy + 80;
-        for (let i = 0; i < 4; i++) {
-          const g = easeOutCubic(clamp((stx - 0.5 - i * 0.12) / 0.6)),
-            h = (50 + i * 36) * g;
-          ctx.fillStyle = i === 3 ? sk.ok : rgba(sk.ring, 0.55);
-          if (id === "pixel" || id === "comic")
-            ctx.fillRect(cx - 100 + i * 52, base - h, 40, h);
-          else {
-            rr(ctx, cx - 100 + i * 52, base - h, 40, h, 10);
-            ctx.fill();
-            continue;
-          }
+    } else if (kind === "check") {
+      drawCheck(ctx, id, sk, th, cx, cy, Math.min(w, h) * 0.78, stx - 0.35);
+    } else if (kind === "chips") {
+      sc.chips.forEach((c, i2) => {
+        const e = easeOutCubic(clamp((stx - 0.3 - i2 * 0.14) / 0.5)),
+          ch = Math.min(60, (h - 16) / 3),
+          yy = y + i2 * (ch + 10),
+          fill = sk.chips[i2 % 3],
+          label =
+            c.v === "★"
+              ? "★ " + c.l.toLowerCase()
+              : c.v +
+                (/^\$|^[€£]/.test(c.v) && /^(MO|YR|DAY|WK|HR|MIN)$/.test(c.l)
+                  ? "/"
+                  : " ") +
+                c.l.toLowerCase();
+        ctx.save();
+        ctx.globalAlpha *= e;
+        ctx.translate((1 - e) * 80 + Math.sin(ta * 1.2 + i2) * 3, 0);
+        surf(ctx, id, x, yy, w, ch, fill, th, seed + i2 * 5);
+        sText(
+          ctx,
+          label,
+          cx,
+          yy + ch / 2 + 1,
+          Math.min(30, ch * 0.52),
+          sk.chipInk && fill ? sk.chipInk : ink,
+          "center",
+          sk.font,
+          800,
+          w - 26,
+        );
+        if (id === "marker") {
+          ctx.strokeStyle = "#dc2626";
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(x + 18, yy + ch - 6);
+          ctx.lineTo(x + w - 18, yy + ch - 4);
+          ctx.stroke();
         }
-      } else drawCheck(ctx, id, sk, th, cx, cy, 150, stx - 0.6);
-    }
-    /* chips */
-    sc.chips.forEach((c, i) => {
-      const e = easeOutCubic(clamp((stx - 0.5 - i * 0.14) / 0.5)),
-        x = 335,
-        y = 745 + i * 76,
-        w = 340,
-        h = 58,
-        fill = sk.chips[i % 3],
-        label =
-          c.v === "★"
-            ? "★ " + c.l.toLowerCase()
-            : c.v +
-              (/^\$|^[€£]/.test(c.v) && /^(MO|YR|DAY|WK|HR|MIN)$/.test(c.l)
-                ? "/"
-                : " ") +
-              c.l.toLowerCase();
-      ctx.save();
-      ctx.globalAlpha *= e;
-      ctx.translate((1 - e) * 80 + Math.sin(ta * 1.2 + i) * 3, 0);
-      surf(ctx, id, x, y, w, h, fill, th, seed + i * 5);
+        ctx.restore();
+      });
+    } else if (kind === "meter") {
+      surf(ctx, id, x, y, w, h, sk.note, th, seed);
+      const labels = sc.keys.length ? sc.keys : ["IDEA", "IMPACT", "SPEED"];
+      labels.slice(0, 3).forEach((lb, i2) => {
+        const yy = y + 22 + i2 * ((h - 34) / 3),
+          f =
+            (0.45 + rnd(seed + i2 * 3) * 0.5) *
+            easeOutCubic(clamp((stx - 0.3 - i2 * 0.15) / 0.8));
+        sText(
+          ctx,
+          lb,
+          x + 18,
+          yy + 10,
+          Math.min(20, h * 0.09),
+          rgba(ink, 0.85),
+          "left",
+          sk.font,
+          800,
+          w - 36,
+        );
+        ctx.fillStyle = rgba(ink, 0.15);
+        const bw = w - 36;
+        if (id === "pixel" || id === "comic")
+          ctx.fillRect(x + 18, yy + 26, bw, 14);
+        else {
+          rr(ctx, x + 18, yy + 26, bw, 14, 7);
+          ctx.fill();
+        }
+        ctx.fillStyle = [sk.ring, sk.ok, th.ac2][i2 % 3];
+        if (id === "pixel" || id === "comic")
+          ctx.fillRect(x + 18, yy + 26, bw * f, 14);
+        else {
+          rr(ctx, x + 18, yy + 26, Math.max(14, bw * f), 14, 7);
+          ctx.fill();
+        }
+      });
+    } else if (kind === "quote") {
+      surf(ctx, id, x, y, w, h, sk.note, th, seed);
       sText(
         ctx,
-        label,
-        x + w / 2,
-        y + h / 2 + 1,
-        30,
-        sk.chipInk && fill ? sk.chipInk : sk.ink,
+        "“",
+        x + 34,
+        y + 44,
+        Math.min(90, h * 0.4),
+        rgba(sk.ring, 0.9),
         "center",
         sk.font,
-        800,
-        w - 30,
+        900,
       );
-      if (id === "marker") {
-        ctx.strokeStyle = "#dc2626";
-        ctx.lineWidth = 4;
+      const lines = [];
+      let cur = "";
+      sc.quote.split(" ").forEach((wd) => {
+        if ((cur + " " + wd).trim().length > 15 && cur) {
+          lines.push(cur);
+          cur = wd;
+        } else cur = (cur + " " + wd).trim();
+      });
+      if (cur) lines.push(cur);
+      const fs = Math.min(30, h * 0.15);
+      lines
+        .slice(0, 3)
+        .forEach((ln, i2, a) =>
+          sText(
+            ctx,
+            ln,
+            cx + 8,
+            cy + 12 + (i2 - (a.length - 1) / 2) * fs * 1.2,
+            fs,
+            ink,
+            "center",
+            sk.font,
+            800,
+            w - 44,
+          ),
+        );
+    } else if (kind === "tag") {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-0.1 + Math.sin(ta * 1.1) * 0.03);
+      const tw = w * 0.92,
+        th2 = Math.min(h * 0.5, 110);
+      surf(
+        ctx,
+        id,
+        -tw / 2,
+        -th2 / 2,
+        tw,
+        th2,
+        sk.chips[1] || sk.note,
+        th,
+        seed,
+      );
+      ctx.fillStyle = rgba(ink, 0.5);
+      ctx.beginPath();
+      ctx.arc(-tw / 2 + 22, 0, 7, 0, 6.3);
+      ctx.fill();
+      sText(
+        ctx,
+        sc.key || "KEY",
+        8,
+        2,
+        Math.min(44, th2 * 0.5),
+        sk.chipInk && sk.chips[1] ? sk.chipInk : ink,
+        "center",
+        sk.font,
+        900,
+        tw - 70,
+      );
+      ctx.restore();
+    } else if (kind === "counter") {
+      const n = sc.num || { value: 0, pre: "", suf: "", frac: 0.7, label: "" };
+      surf(ctx, id, x, y, w, h, sk.note, th, seed);
+      const v = n.value * easeOutExpo(clamp((stx - 0.2) / 1.1)),
+        str =
+          n.pre +
+          (n.value % 1 ? v.toFixed(1) : Math.round(v).toLocaleString("en-US")) +
+          n.suf;
+      sText(
+        ctx,
+        str,
+        cx,
+        cy - h * 0.08,
+        Math.min(h * 0.5, 120),
+        ink,
+        "center",
+        sk.font,
+        900,
+        w - 50,
+      );
+      if (n.label)
+        sText(
+          ctx,
+          n.label,
+          cx,
+          cy + h * 0.27,
+          Math.min(26, h * 0.1),
+          rgba(ink, 0.65),
+          "center",
+          sk.font,
+          800,
+          w - 50,
+        );
+      const bx = x + 30,
+        bw = w - 60,
+        by = y + h - 30;
+      ctx.fillStyle = rgba(ink, 0.15);
+      ctx.fillRect(bx, by, bw, 10);
+      ctx.fillStyle = sk.ring;
+      ctx.fillRect(
+        bx,
+        by,
+        bw * clamp(n.frac) * easeOutCubic(clamp((stx - 0.2) / 1.2)),
+        10,
+      );
+    } else if (kind === "bars") {
+      surf(ctx, id, x, y, w, h, sk.note, th, seed);
+      const n = 6,
+        pad = 30,
+        bw = (w - pad * 2) / n - 12,
+        base = y + h - 34;
+      const tops = [];
+      for (let i2 = 0; i2 < n; i2++) {
+        const hh =
+            (h - 90) *
+            (0.28 + (i2 / (n - 1)) * 0.62 + (rnd(seed + i2) - 0.5) * 0.14) *
+            easeOutCubic(clamp((stx - 0.25 - i2 * 0.1) / 0.6)),
+          bx = x + pad + i2 * (bw + 12);
+        ctx.fillStyle = i2 === n - 1 ? sk.ok : rgba(sk.ring, 0.6);
+        if (id === "pixel" || id === "comic" || id === "chalk")
+          ctx.fillRect(bx, base - hh, bw, hh);
+        else {
+          rr(ctx, bx, base - hh, bw, hh, 8);
+          ctx.fill();
+        }
+        tops.push([bx + bw / 2, base - hh - 14]);
+      }
+      ctx.strokeStyle = th.ac2;
+      ctx.lineWidth = 5;
+      ctx.lineJoin = "round";
+      strokePoly(ctx, tops, clamp((stx - 0.7) / 0.9));
+    } else if (kind === "trend") {
+      surf(ctx, id, x, y, w, h, sk.note, th, seed);
+      ctx.strokeStyle = rgba(ink, 0.12);
+      ctx.lineWidth = 2;
+      for (let i2 = 1; i2 < 4; i2++) {
         ctx.beginPath();
-        ctx.moveTo(x + 20, y + h - 6);
-        ctx.lineTo(x + w - 20, y + h - 4);
+        ctx.moveTo(x + 24, y + (h * i2) / 4);
+        ctx.lineTo(x + w - 24, y + (h * i2) / 4);
         ctx.stroke();
       }
+      const pts = [];
+      for (let i2 = 0; i2 < 7; i2++)
+        pts.push([
+          x + 34 + (i2 / 6) * (w - 68),
+          y +
+            h -
+            34 -
+            (h - 80) *
+              (0.12 + (i2 / 6) * 0.7 + (rnd(seed + i2 * 2) - 0.4) * 0.16),
+        ]);
+      const pr = clamp((stx - 0.3) / 1.2);
+      ctx.strokeStyle = sk.ring;
+      ctx.lineWidth = 8;
+      ctx.lineCap = ctx.lineJoin = "round";
+      strokePoly(ctx, pts, pr);
+      const k2 = Math.min(
+          pts.length - 1,
+          Math.floor(pr * (pts.length - 1) + 0.001),
+        ),
+        pt = pts[k2];
+      ctx.fillStyle = sk.ok;
+      ctx.beginPath();
+      ctx.arc(pt[0], pt[1], 12, 0, 6.3);
+      ctx.fill();
+    } else if (kind === "steps") {
+      const its = sc.items || [sc.note];
+      const rh = (h - 12 * (its.length - 1)) / its.length;
+      its.forEach((it, i2) => {
+        const e = easeOutCubic(clamp((stx - 0.2 - i2 * 0.25) / 0.5)),
+          yy = y + i2 * (rh + 12);
+        ctx.save();
+        ctx.globalAlpha *= e;
+        ctx.translate(-(1 - e) * 60, 0);
+        surf(
+          ctx,
+          id,
+          x,
+          yy,
+          w,
+          rh,
+          sk.chips[i2 % 3] || sk.note,
+          th,
+          seed + i2 * 4,
+        );
+        ctx.fillStyle = sk.ring;
+        ctx.beginPath();
+        ctx.arc(x + 44, yy + rh / 2, Math.min(26, rh * 0.36), 0, 6.3);
+        ctx.fill();
+        sText(
+          ctx,
+          String(i2 + 1),
+          x + 44,
+          yy + rh / 2 + 1,
+          Math.min(30, rh * 0.42),
+          "#fff",
+          "center",
+          sk.font,
+          900,
+        );
+        const txt = it.charAt(0).toUpperCase() + it.slice(1);
+        sText(
+          ctx,
+          txt,
+          x + 84,
+          yy + rh / 2 + 1,
+          Math.min(34, rh * 0.42),
+          sk.chipInk && sk.chips[i2 % 3] ? sk.chipInk : ink,
+          "left",
+          sk.font,
+          800,
+          w - 110,
+        );
+        ctx.restore();
+      });
+    } else if (kind === "compare") {
+      const cmp = sc.compare || { a: "before", b: "after" },
+        cw = (w - 70) / 2,
+        e = easeOutCubic(clamp((stx - 0.15) / 0.6));
+      [
+        [x - (1 - e) * 120, cmp.a, false],
+        [x + cw + 70 + (1 - e) * 120, cmp.b, true],
+      ].forEach(([xx, lab, win]) => {
+        surf(
+          ctx,
+          id,
+          xx,
+          y,
+          cw,
+          h,
+          win ? sk.chips[1] || sk.note : sk.note,
+          th,
+          seed + (win ? 7 : 0),
+        );
+        ctx.save();
+        ctx.translate(xx + cw / 2, y + h * 0.3);
+        ctx.strokeStyle = win ? sk.ok : "#ef4444";
+        ctx.lineWidth = 12;
+        ctx.lineCap = ctx.lineJoin = "round";
+        const m = Math.min(26, h * 0.12);
+        ctx.beginPath();
+        if (win) {
+          ctx.moveTo(-m, 0);
+          ctx.lineTo(-m * 0.3, m * 0.8);
+          ctx.lineTo(m, -m * 0.8);
+        } else {
+          ctx.moveTo(-m, -m);
+          ctx.lineTo(m, m);
+          ctx.moveTo(m, -m);
+          ctx.lineTo(-m, m);
+        }
+        ctx.stroke();
+        ctx.restore();
+        sText(
+          ctx,
+          (lab || (win ? "after" : "before")).toUpperCase(),
+          xx + cw / 2,
+          y + h * 0.66,
+          Math.min(36, h * 0.16),
+          sk.chipInk && sk.chips[1] && win ? sk.chipInk : ink,
+          "center",
+          sk.font,
+          900,
+          cw - 24,
+        );
+      });
+      const vs = sceneEase(stx, 0.4, 0.4);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(Math.max(0.01, vs), Math.max(0.01, vs));
+      ctx.fillStyle = th.ac2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, 0, 6.3);
+      ctx.fill();
+      sText(ctx, "VS", 0, 2, 26, "#fff", "center", sk.font, 900);
+      ctx.restore();
+    } else if (kind === "callout") {
+      const e = sceneEase(stx, 0.1, 0.5),
+        word = sc.key || sc.note.toUpperCase();
+      ctx.save();
+      ctx.translate(cx, cy + Math.sin(ta * 1.2) * 4);
+      ctx.rotate(-0.05 + Math.sin(ta * 0.8) * 0.02);
+      ctx.scale(Math.max(0.01, e), Math.max(0.01, e));
+      if (id === "comic") {
+        ctx.fillStyle = "#ef4444";
+        ctx.strokeStyle = "#111";
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        for (let i2 = 0; i2 < 26; i2++) {
+          const a = (i2 / 26) * 6.2832,
+            r = i2 % 2 ? 0.52 : 1;
+          ctx.lineTo(Math.cos(a) * r * w * 0.5, Math.sin(a) * r * h * 0.5);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        sText(
+          ctx,
+          word,
+          0,
+          2,
+          Math.min(64, h * 0.26),
+          "#fff",
+          "center",
+          sk.font,
+          900,
+          w * 0.5,
+        );
+      } else {
+        const bw = w * 0.9,
+          bh = Math.min(h * 0.62, 150);
+        surf(
+          ctx,
+          id,
+          -bw / 2,
+          -bh / 2,
+          bw,
+          bh,
+          sk.chips[1] || sk.note || rgba(th.ac, 0.9),
+          th,
+          seed,
+        );
+        sText(
+          ctx,
+          word,
+          0,
+          2,
+          Math.min(76, bh * 0.52),
+          id === "chalk" || id === "retro" || id === "pixel"
+            ? ink
+            : sk.chipInk && sk.chips[1]
+              ? sk.chipInk
+              : ink,
+          "center",
+          sk.font,
+          900,
+          bw - 50,
+        );
+      }
+      ctx.restore();
+    } else if (kind === "flow") {
+      const size = Math.min(h, w) * 0.78,
+        m = 0.5 + 0.5 * Math.sin(ta * 1.1),
+        rad = size * (0.5 - 0.32 * m),
+        e = easeOutCubic(clamp(stx / 0.7));
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(0.7 + 0.3 * e, 0.7 + 0.3 * e);
+      ctx.save();
+      ctx.rotate(ta * 0.3);
+      const gr = ctx.createLinearGradient(
+        -size / 2,
+        -size / 2,
+        size / 2,
+        size / 2,
+      );
+      gr.addColorStop(0, th.ac);
+      gr.addColorStop(1, th.ac2);
+      ctx.fillStyle = gr;
+      rr(ctx, -size / 2, -size / 2, size, size, rad);
+      ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = rgba(th.ac, 0.45);
+      ctx.lineWidth = 4;
+      ctx.setLineDash([6, 14]);
+      ctx.beginPath();
+      ctx.arc(0, 0, size * 0.78, 0, 6.3);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (let i2 = 0; i2 < 3; i2++) {
+        const a = ta * 0.8 + (i2 * 6.2832) / 3;
+        ctx.fillStyle = i2 % 2 ? th.ac2 : th.ac;
+        ctx.beginPath();
+        ctx.arc(
+          Math.cos(a) * size * 0.78,
+          Math.sin(a) * size * 0.78,
+          11,
+          0,
+          6.3,
+        );
+        ctx.fill();
+      }
+      sText(
+        ctx,
+        sc.key || sc.note.toUpperCase(),
+        0,
+        3,
+        Math.min(52, size * 0.2),
+        "#fff",
+        "center",
+        sk.font,
+        900,
+        size * 0.8,
+      );
+      ctx.restore();
+    }
+  }
+  function drawScene(ctx, p, s, ta, stx, th) {
+    const id = SKIN_OF[th.name] || "flat",
+      sk = SKINS[id] || {
+        note: rgba(th.fg, 0.08),
+        ink: th.fg,
+        chips: [null, null, null],
+        ring: th.ac,
+        ok: th.ac,
+        font: FONT,
+      },
+      sc = sceneOf(s),
+      comp = composeOf(p, s),
+      seed = s.index * 7 + 3,
+      on = gset(p.fx);
+    ctx.save();
+    if (on.includes("props")) drawProps(ctx, id, sk, th, ta, stx, sc);
+    const slots = [];
+    if (comp.hero) slots.push([comp.hero, 50, 490, 620, 270, 0.1]);
+    const sm = comp.hero ? comp.smalls : comp.smalls.slice(0, 2);
+    const baseY = comp.hero ? 800 : 500,
+      hh = comp.hero ? 250 : 330;
+    sm.forEach((k, i) =>
+      slots.push([k, 50 + i * 330, baseY, 290, hh, 0.35 + i * 0.15]),
+    );
+    slots.forEach(([k, x, y, w, h, d], i) => {
+      const e = sceneEase(stx, d, 0.5);
+      ctx.save();
+      const bob = Math.sin(ta * 1.1 + i) * 3;
+      ctx.translate(x + w / 2, y + h / 2 + bob);
+      const sc2 = Math.max(0.01, Math.min(1.04, e));
+      ctx.scale(sc2, sc2);
+      ctx.rotate((1 - Math.min(1, e)) * (i % 2 ? 0.25 : -0.25));
+      ctx.translate(-(x + w / 2), -(y + h / 2));
+      drawModule(ctx, k, id, sk, th, x, y, w, h, ta, stx, s, sc, seed + i * 11);
       ctx.restore();
     });
     ctx.restore();
@@ -5322,6 +5715,7 @@
     PRESETS,
     MOTIFS,
     plan,
+    GFX,
     cuesOf,
     draw,
     preview,
