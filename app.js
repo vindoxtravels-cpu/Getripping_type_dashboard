@@ -3039,6 +3039,14 @@
         tabs,
         body: `<p class="muted pad">Select the tab again to load the split.</p>`,
       };
+    if (sp.noSplit) {
+      const tot = sp.rows.reduce((s, r) => s + r.total, 0),
+        lab = CHART_TABS.find((t) => t[0] === chartTab)[1];
+      return {
+        tabs,
+        body: `<div class="legendrow"><span class="lg"><i style="background:${GREEN}"></i> All ${lab.toLowerCase()} <b>${tot.toLocaleString()}</b></span><span class="muted small">Instagram doesn't split ${lab.toLowerCase()} by followers, so this shows the total per day, last ${sp.days} days</span></div>${splitChartSvg(sp.rows)}`,
+      };
+    }
     const tf = sp.rows.reduce((s, r) => s + r.f, 0),
       tn = sp.rows.reduce((s, r) => s + r.n, 0),
       all = tf + tn || 1;
@@ -3904,6 +3912,7 @@
     }
     box.innerHTML = `<div class="state ok">${svg("check", 16)}<div><b>Signed in with OpenRouter</b><span>Studio uses the model below as the AI director, script writer and clip tagger.</span></div></div>
     <label>Model <select id="orModel"><option>Loading models…</option></select></label>
+    <label class="switch freeonly"><input type="checkbox" id="orFree"><span class="knob"></span><span>Free models only</span></label>
     <label>Or type a model id <input id="orModelId" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. anthropic/claude-sonnet-4.5" value="${esc(AI.orModel())}"></label>
     <p class="muted small" id="orHint"></p>
     <div class="row end"><button type="button" class="linkbtn danger" id="orOut" style="margin-right:auto">Sign out</button><button type="button" class="btn primary" id="orTest">Test</button></div>`;
@@ -3911,17 +3920,23 @@
     try {
       const rows = await AI.orModels();
       if (!AI.orModel()) AI.setOrModel(AI.pickDefaultModel(rows));
-      sel.innerHTML =
-        `<option value="">Choose a model…</option>` +
-        rows
-          .map(
-            (m) =>
-              `<option value="${esc(m.id)}" ${m.id === AI.orModel() ? "selected" : ""}>${m.vision ? "👁 " : ""}${esc(m.name)}</option>`,
-          )
-          .join("");
+      const fillModels = () => {
+        const freeOnly = $("#orFree").checked,
+          list = rows.filter((m) => !freeOnly || m.free);
+        sel.innerHTML =
+          `<option value="">Choose a model…</option>` +
+          list
+            .map(
+              (m) =>
+                `<option value="${esc(m.id)}" ${m.id === AI.orModel() ? "selected" : ""}>${m.free ? "🆓 " : ""}${m.vision ? "👁 " : ""}${esc(m.name)}</option>`,
+            )
+            .join("");
+      };
+      fillModels();
+      $("#orFree").onchange = fillModels;
       $("#orModelId").value = AI.orModel();
       $("#orHint").textContent =
-        "👁 means the model can look at pictures, which the director needs to watch reference videos and tag your clips.";
+        "🆓 models cost nothing (OpenRouter limits how many requests a free model answers per day). 👁 means the model can look at pictures, which the director needs to watch reference videos and tag your clips.";
       renderRailCards();
     } catch (err) {
       sel.innerHTML = `<option value="">Could not load the list</option>`;

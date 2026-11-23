@@ -898,14 +898,41 @@
         total: t.value || f + n,
       };
     });
-    const ok = rows.filter(Boolean);
+    let ok = rows.filter(Boolean);
+    /* Instagram does not split interactions by followers (it answers with a 500). Show the day's total instead. */
+    let noSplit = false;
+    if (!ok.length && metric === "interactions") {
+      const plain = await runMany(
+        starts.map((t0) => spec.totals([m], t0, t0 + DAY, null, ref)),
+        a.id,
+      );
+      ok = plain
+        .map((r, i) => {
+          const t = r.ok && parseTotals(r.data)[m];
+          return t
+            ? {
+                date: new Date(starts[i] * 1000).toISOString().slice(0, 10),
+                f: 0,
+                n: t.value || 0,
+                total: t.value || 0,
+              }
+            : null;
+        })
+        .filter(Boolean);
+      noSplit = ok.length > 0;
+    }
     if (!ok.length)
       throw new IGError(
         firstErr ||
           "Instagram doesn't split this metric by followers for this account.",
       );
     a.data.split = a.data.split || {};
-    return (a.data.split[metric] = { days, rows: ok, at: Date.now() });
+    return (a.data.split[metric] = {
+      days,
+      rows: ok,
+      at: Date.now(),
+      noSplit,
+    });
   }
 
   /* ---------- public: data ---------- */

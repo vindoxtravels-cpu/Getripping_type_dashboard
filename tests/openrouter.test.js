@@ -66,6 +66,13 @@ global.fetch = async (url, init = {}) => {
           architecture: { input_modalities: ["text", "image"] },
         },
         {
+          id: "meta-llama/llama-free:free",
+          name: "Llama Free",
+          created: 120,
+          pricing: { prompt: "0", completion: "0" },
+          architecture: { input_modalities: ["text"] },
+        },
+        {
           id: "someone/unknown",
           name: "Other",
           created: 300,
@@ -236,6 +243,31 @@ const AI = window.AI;
   check(
     "a reference video's frames reach the model as pictures",
     dv.theme === "Neon" && dvb.messages[1].content[0].type === "image_url",
+  );
+
+  /* a free text-only model must never be quietly swapped for a paid one when frames are sent */
+  AI.setOrModel("meta-llama/llama-free:free");
+  const nBefore = seen.length;
+  chat = {
+    status: 200,
+    body: { choices: [{ message: { content: '{"ok":true}' } }] },
+  };
+  await AI.askVision({
+    system: "s",
+    user: "look",
+    images: ["AAAA"],
+    json: true,
+  });
+  const fb = JSON.parse(seen[nBefore].init.body);
+  check(
+    "a free text-only model stays free: the frames are dropped, not sent to a paid model",
+    fb.model === "meta-llama/llama-free:free" &&
+      typeof fb.messages[1].content === "string",
+    JSON.stringify(fb.model),
+  );
+  check(
+    "free models are marked in the list",
+    (await AI.orModels()).some((m) => m.id.endsWith(":free") && m.free),
   );
 
   chat = { status: 402, body: { error: { message: "Insufficient credits" } } };

@@ -259,10 +259,19 @@
     } catch (e) {
       /* the list is optional here */
     }
-    const known = rows.find((m) => m.id === state.orModel);
-    const fallback = rows.length ? pickDefaultModel(rows) : "";
-    if (known && !known.vision && fallback && fallback !== state.orModel)
-      return orCall(fallback, system, user, max, images);
+    const known = rows.find((m) => m.id === state.orModel),
+      isFree = (known && known.free) || /:free$/.test(state.orModel);
+    /* someone on a free model must never be billed by a quiet switch to a paid one: use a free vision model, or none */
+    const fallback = rows.length
+      ? isFree
+        ? (rows.find((m) => m.free && m.vision) || { id: "" }).id
+        : pickDefaultModel(rows)
+      : "";
+    if (known && !known.vision) {
+      if (fallback && fallback !== state.orModel)
+        return orCall(fallback, system, user, max, images);
+      return orCall(state.orModel, system, user, max); // text only: this model cannot see the frames
+    }
     try {
       return await orCall(state.orModel, system, user, max, images);
     } catch (e) {
@@ -273,8 +282,11 @@
         e.status === 404 ||
         e.status === 400 ||
         /empty answer/i.test(e.message || "");
-      if (!unseen || !fallback || fallback === state.orModel) throw e;
-      return orCall(fallback, system, user, max, images);
+      if (!unseen) throw e;
+      if (fallback && fallback !== state.orModel)
+        return orCall(fallback, system, user, max, images);
+      if (isFree) return orCall(state.orModel, system, user, max);
+      throw e;
     }
   }
   async function orCall(model, system, user, max, images) {
@@ -522,16 +534,22 @@
           id: m.id,
           name: m.name || m.id,
           vision: mods.includes("image"),
+          free:
+            /:free$/.test(m.id) ||
+            (!!m.pricing &&
+              m.pricing.prompt !== undefined &&
+              +m.pricing.prompt === 0 &&
+              +m.pricing.completion === 0),
           created: m.created || 0,
           vendor: m.id.split("/")[0],
         };
       })
-      .filter((m) => first.includes(m.vendor))
-      .sort(
-        (a, b) =>
-          first.indexOf(a.vendor) - first.indexOf(b.vendor) ||
-          b.created - a.created,
-      );
+      .filter((m) => first.includes(m.vendor) || m.free)
+      .sort((a, b) => {
+        const ra = first.indexOf(a.vendor),
+          rb = first.indexOf(b.vendor);
+        return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb) || b.created - a.created;
+      });
     return (orList = rows);
   }
   const pickDefaultModel = (rows) => {

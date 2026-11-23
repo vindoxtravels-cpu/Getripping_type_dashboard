@@ -108,6 +108,12 @@ function execute(t) {
   else if (t.tool_slug === "INSTAGRAM_GET_USER_INSIGHTS") {
     if (a.metric[0] === "follower_count")
       return { successful: false, error: "needs 100 followers" };
+    if (a.breakdown && a.metric[0] === "total_interactions")
+      return {
+        successful: false,
+        error:
+          'Failed to get user insights (status 500). Response: {"error":{"message":"An unknown error has occurred.","type":"OAuthException","code":1}}',
+      };
     if (a.breakdown)
       data = {
         data: [
@@ -498,6 +504,14 @@ const IG = window.IG;
     "a split is kept on the account and reused",
     IG.get(accts[0].id).data.split.views === sp7 &&
       (await IG.split(accts[0].id, "views", 7)) === sp7,
+  );
+  const spI = await IG.split(accts[0].id, "interactions", 7);
+  check(
+    "interactions fall back to daily totals when Instagram refuses the follower split",
+    spI.noSplit === true &&
+      spI.rows.length === 7 &&
+      spI.rows.every((r) => r.total === 100),
+    JSON.stringify(spI.rows[0]),
   );
   let badSplit = null;
   try {
