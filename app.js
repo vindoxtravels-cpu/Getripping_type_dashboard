@@ -1795,7 +1795,7 @@
       "layout: center is the default; top puts a small caption at the top with visuals below (explainers, annotated screens); bottom puts bold subtitles over footage or cartoon clips.",
       "mark: how emphasised words are marked: pill (highlight), underline, circle (key term), strike (something wrong or a myth), stamp (proof, warning), tag (label).",
       "annot: reticle, radar and marks add annotation graphics for analysis or investigation topics; none otherwise.",
-      "graphic: auto builds an animated graphic from each line (a counting number with a ring, a rising bar chart, a versus comparison, numbered steps, or a morphing shape), best with layout top and transition morph; none otherwise.",
+      "graphic: scene builds a finished illustration for each line in the template's own style (note card, dial, check, stat chips, style props); auto builds a single animated graphic (counting ring, bar chart, versus, steps, shape); none keeps the template's own decoration. Use scene with UI, Claymation, Paper cutouts, Markers and pencils, Chalkboard, Comic book, Pixel art or Retro 80s.",
       "Motion graphics rules (from the Motion Design skill): every scene should transform into the next (use transition morph, not dissolves); keep the subject dead centre; something always moves; fast first, then slow; one idea per scene; short sentence-case captions; light and dark alternating helps. Switch sfx (sound design) on for these: soft pops on scene changes, tonal clicks on steps and counters, whooshes only for movement.",
       "orbit: chips (flags or icons) circling the scene icon, good when countries or tools are listed.",
       "look: a whole-picture style (dither, halftone, riso, pixel, thermal, duotone, xray); none keeps it clean. Avoid it for readable explainers.",
@@ -4525,6 +4525,9 @@
   addEventListener("resize", moveGlider);
   S.scripts.forEach((sc) => {
     if (sc.prod.status === "running") sc.prod = defaultProd();
+    /* graphics are part of the Motion graphics format only: other templates keep their own look */
+    if (sc.style && sc.style.fx && sc.style.fx.graphic === "auto" && !sc.motion)
+      sc.style.fx.graphic = "none";
   });
   buildNav();
   {
