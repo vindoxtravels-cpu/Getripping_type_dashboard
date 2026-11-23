@@ -2947,11 +2947,33 @@
         );
         ctx.fill();
       }
-      if (s.motif)
-        drawMotif(ctx, s.motif, 0, 0, 150, stx, ta, {
-          ...th,
-          ac: lum(th.ac) > 0.62 ? "#111" : "#fff",
-        });
+      const STOP =
+          /^(this|that|with|from|have|will|your|they|them|then|than|what|when|just|into|about|every|which|there|their|would|could|should|really|because|instead|more|most|some|much|very|like|here|only)$/i,
+        key = (g.key =
+          g.key ||
+          s.ws
+            .map((w) => w.replace(/[^\w$%]/g, ""))
+            .filter((w) => w.length >= 4 && !STOP.test(w))
+            .sort((a, b) => b.length - a.length)[0] ||
+          "");
+      if (key) {
+        const ka = easeOutCubic(clamp((stx - 0.25) / 0.5)),
+          up = key.toUpperCase(),
+          ksz = fitSize(ctx, up, 64, size * 0.8, 900);
+        ctx.save();
+        ctx.globalAlpha *= ka;
+        gText(
+          ctx,
+          up,
+          0,
+          4 + (1 - ka) * 16,
+          ksz,
+          lum(th.ac) > 0.62 ? "#111" : "#fff",
+          "center",
+          900,
+        );
+        ctx.restore();
+      }
     }
     ctx.restore();
   }
