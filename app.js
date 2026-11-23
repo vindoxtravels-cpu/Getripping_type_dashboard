@@ -1538,6 +1538,15 @@
     };
     const sc = S.scripts.find((x) => x.id === S.vidProj && x.footage);
     if (!sc) return;
+    if (!ClipStore.loaded().find((c) => c.id === sc.footage.id)) {
+      /* the clip list loads in the background: draw the project once it is here */
+      ClipStore.list()
+        .then((l) => {
+          if (l.find((c) => c.id === sc.footage.id)) back();
+        })
+        .catch(() => {});
+      return;
+    }
     ClipStore.list()
       .then(() => ClipStore.ensure([sc.footage.id]))
       .catch(() => {});
