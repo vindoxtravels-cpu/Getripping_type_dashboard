@@ -738,7 +738,12 @@
         },
       ];
     }
-    if (o.sceneDurations && o.sceneDurations.length === scenes.length)
+    if (o.timings && o.timings.length === scenes.length)
+      scenes.forEach((s, i) => {
+        s.dur = Math.max(0.3, o.timings[i].dur);
+        s.speech = { from: o.timings[i].from, to: o.timings[i].to }; // timed to the words in your own video
+      });
+    else if (o.sceneDurations && o.sceneDurations.length === scenes.length)
       scenes.forEach((s, i) => {
         s.dur = Math.max(1, o.sceneDurations[i]);
       }); // timed to the real speech
@@ -756,25 +761,29 @@
     scenes.forEach((s) => {
       if (fx.graphic === "auto" && !s.clip) graphicOf(s);
     });
-    scenes.push({
-      type: "outro",
-      text: `Follow @${handle}`,
-      ws: words(`Follow @${handle}`),
-      dur: 1.5,
-      motif: null,
-      emph: new Set(),
-    });
+    if (!o.noOutro)
+      scenes.push({
+        type: "outro",
+        text: `Follow @${handle}`,
+        ws: words(`Follow @${handle}`),
+        dur: 1.5,
+        motif: null,
+        emph: new Set(),
+      });
     let t = 0,
       bodyN = 0;
-    if (fx.graphic === "auto") graphicOf(scenes[scenes.length - 1]);
+    if (fx.graphic === "auto" && scenes.length)
+      graphicOf(scenes[scenes.length - 1]);
     scenes.forEach((s, i) => {
       s.index = i;
       s.start = t;
       t += s.dur;
       if (s.type === "body") s.n = ++bodyN;
-      const lead = 0.1,
+      const lead = s.speech ? s.speech.from : 0.1,
         tail = s.type === "outro" ? 0.25 : 0.3,
-        span = Math.max(0.4, s.dur - lead - tail);
+        span = s.speech
+          ? Math.max(0.3, s.speech.to - s.speech.from)
+          : Math.max(0.4, s.dur - lead - tail);
       const chars = s.ws.map((w) => w.length + 2),
         sum = chars.reduce((a, c) => a + c, 0);
       let acc = 0;
@@ -4554,6 +4563,16 @@
       left = s.dur - stx,
       exit = clamp(1 - left / 0.28);
     ctx.save();
+    if (p.footage) {
+      /* captions at the top: graphics in the lower part; at the bottom: graphics lifted; in the middle: graphics shrunk at the top */
+      const pos = p.fx.layout;
+      if (pos === "bottom") ctx.translate(0, -330);
+      else if (pos === "center") {
+        ctx.translate(W / 2, 130);
+        ctx.scale(0.62, 0.62);
+        ctx.translate(-W / 2, -490);
+      }
+    }
     ctx.globalAlpha *=
       (1 - exit) *
       (p.footage
@@ -5111,7 +5130,8 @@
     let th = p.theme,
       light = lum(th.bg) > 0.6;
     HAS_LOOK = !!th.look;
-    TOP_LAYOUT = fx.layout === "top" || fx.graphic === "scene";
+    /* over your own video the captions go where you put them (top, middle or bottom); the graphics make room */
+    TOP_LAYOUT = fx.layout === "top" || (fx.graphic === "scene" && !p.footage);
     BOTTOM_LAYOUT = fx.layout === "bottom";
     FACE = th.face || ["800", FONT];
     const s =

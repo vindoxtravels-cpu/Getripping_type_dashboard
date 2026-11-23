@@ -57,6 +57,7 @@
   const accounts = new Map();
   /* accounts you removed from Studio (they stay connected in Composio) */
   let hidden = new Set(jget(localStorage, HIDDEN) || []);
+  let epoch = 0; // bumped on sign-out, so a request still in flight cannot bring the accounts back
   let activeId = null,
     mcpSession = null,
     tokens = jget(localStorage, TOKEN),
@@ -229,10 +230,19 @@
     });
   }
   function signOut() {
+    epoch++;
     tokens = null;
     mcpSession = null;
     jdel(localStorage, TOKEN);
     jdel(sessionStorage, PENDING);
+    try {
+      /* every saved follower history, not only the accounts loaded right now */
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith(SNAP))
+        .forEach((k) => jdel(localStorage, k));
+    } catch (e) {
+      /* storage blocked */
+    }
     accounts.forEach((a) => jdel(localStorage, SNAP + a.id));
     accounts.clear();
     activeId = null;
@@ -712,10 +722,13 @@
       setup.signedIn = false;
       throw new IGError("Sign in with Composio first.", { needsLogin: true });
     }
+    const ep = epoch;
     const out = await callTool("COMPOSIO_SEARCH_TOOLS", {
       queries: [{ use_case: "Read Instagram account insights and media" }],
       session: { generate_id: true },
     });
+    if (ep !== epoch || !tokens)
+      throw new IGError("Signed out.", { needsLogin: true });
     const body = out.data || out,
       st = (body.toolkit_connection_statuses || []).find(
         (t) => String(t.toolkit).toLowerCase() === "instagram",
@@ -942,6 +955,7 @@
     days = Math.min(30, Math.max(1, days || 30)); // Instagram limits these insight windows to 30 days
     a.status = "loading";
     a.error = null;
+    const ep = epoch;
     try {
       const now = Math.floor(Date.now() / 1000),
         since = now - days * DAY,
@@ -1135,6 +1149,7 @@
               non: views.parts.NON_FOLLOWER || 0,
             }
           : null;
+      if (ep !== epoch) throw new IGError("Signed out.", { needsLogin: true });
       a.data = {
         days,
         profile,

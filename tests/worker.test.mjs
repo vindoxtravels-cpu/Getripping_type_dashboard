@@ -9,6 +9,16 @@ const check = (name, ok, detail = "") => {
 const seen = [];
 globalThis.fetch = async (url, init) => {
   seen.push({ url: String(url), init });
+  if (String(url).startsWith("https://www.dropbox.com/s/ok/"))
+    return new Response("VIDEO", {
+      status: 200,
+      headers: { "content-type": "video/mp4", "content-length": "5" },
+    });
+  if (String(url).startsWith("https://www.dropbox.com/s/redir/"))
+    return new Response(null, {
+      status: 302,
+      headers: { location: "https://evil.example/x.mp4" },
+    });
   if (String(url) === "https://verba-tts.suryatk.in/api/sessions")
     return new Response(JSON.stringify({ id: "ab12".repeat(16) }), {
       status: 201,
@@ -82,6 +92,30 @@ r = await call("/api/verba/session", {
 check("the Verba relay refuses other sites", r.status === 403);
 r = await call("/api/verba/session");
 check("the Verba relay is POST only", r.status === 405);
+r = await call(
+  "/api/fetch?url=" + encodeURIComponent("https://www.dropbox.com/s/ok/a.mp4"),
+);
+check(
+  "the link relay fetches a video from an allowed host",
+  r.status === 200 && (await r.text()) === "VIDEO",
+);
+r = await call(
+  "/api/fetch?url=" + encodeURIComponent("https://evil.example/a.mp4"),
+);
+check(
+  "the link relay refuses hosts that are not on the list",
+  r.status === 400,
+);
+r = await call(
+  "/api/fetch?url=" +
+    encodeURIComponent("https://www.dropbox.com/s/redir/a.mp4"),
+);
+check("it checks every redirect against the list too", r.status === 400);
+r = await call(
+  "/api/fetch?url=" + encodeURIComponent("https://www.dropbox.com/s/ok/a.mp4"),
+  { headers: { origin: "https://evil.example" } },
+);
+check("the link relay is for this site's own pages", r.status === 403);
 r = await post("/api/oauth/register", "{nope", "application/json");
 check("register refuses bad JSON", r.status === 400);
 

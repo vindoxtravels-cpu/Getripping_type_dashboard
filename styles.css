@@ -3846,3 +3846,134 @@ html {
 .footpanel .fxrow {
   margin-top: 6px;
 }
+
+/* edit your own video (Discover) */
+.btn.danger-o {
+  color: var(--red);
+  border: 1px solid rgba(251, 113, 133, 0.4);
+  background: rgba(251, 113, 133, 0.06);
+}
+.btn.danger-o:hover:not(:disabled) {
+  background: rgba(251, 113, 133, 0.14);
+}
+.vidcard {
+  margin-bottom: 14px;
+}
+.vidhead {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  margin-bottom: 14px;
+}
+.vidhead .ic {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--grad);
+  flex: none;
+}
+.vidhead b {
+  font-size: 17px;
+}
+.vidactions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.vidactions .vidlang select,
+.vidproj select,
+.capbox select {
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--glass2);
+  border: 1px solid var(--line);
+}
+.vidlink {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+.vidlink input {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: var(--glass2);
+  border: 1px solid var(--line);
+}
+.vidpick {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  max-height: 220px;
+  overflow: auto;
+}
+.vidpickitem {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  text-align: left;
+}
+.vidpickitem:hover {
+  border-color: rgba(196, 181, 253, 0.55);
+}
+.vidpickitem span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vidpickitem small {
+  color: var(--muted);
+  flex: none;
+}
+#vidStatus {
+  margin-top: 10px;
+  min-height: 1.2em;
+}
+.vidproj {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(139, 92, 246, 0.1);
+  border: 1px solid rgba(196, 181, 253, 0.3);
+}
+.vidproj img {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 12px;
+  background: var(--glass2);
+}
+.vp-info {
+  flex: 1;
+  min-width: 160px;
+}
+.vp-info b {
+  display: block;
+}
+.vp-info small {
+  color: var(--muted);
+}
+.vp-actions {
+  margin-left: auto;
+}
+.capbox {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.capbox .row {
+  margin: 8px 0;
+}

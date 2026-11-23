@@ -1,0 +1,190 @@
+/* Auto captions: turns the speech in your video into timed caption lines, in this browser.
+ * It runs a small Whisper speech model (Transformers.js) on your device: the sound of your video is never uploaded.
+ * The library and the model (about 40 MB for English, 80 MB for other languages) download once from jsDelivr and
+ * Hugging Face and are kept by the browser afterwards.
+ */
+(() => {
+  "use strict";
+  const LIB =
+    "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2/dist/transformers.min.js";
+  const MODELS = {
+    en: ["Xenova/whisper-tiny.en", "English"],
+    multi: ["Xenova/whisper-base", "Hindi, Kannada, Tamil, Telugu and others"],
+  };
+  const MAX_WORDS = 7;
+  class CaptionError extends Error {
+    constructor(m, info) {
+      super(m);
+      this.name = "CaptionError";
+      Object.assign(this, info || {});
+    }
+  }
+  let lib = null;
+  const pipes = {};
+
+  async function getLib() {
+    if (lib) return lib;
+    try {
+      lib = await import(/* webpackIgnore: true */ LIB);
+    } catch (e) {
+      throw new CaptionError(
+        "Could not load the speech model library. Check your connection and try again.",
+      );
+    }
+    return lib;
+  }
+  async function getPipe(kind, onStatus) {
+    if (pipes[kind]) return pipes[kind];
+    const T = await getLib();
+    const files = {};
+    let best = 0;
+    pipes[kind] = T.pipeline("automatic-speech-recognition", MODELS[kind][0], {
+      progress_callback: (p) => {
+        if (!onStatus) return;
+        if (p.status === "progress" && p.file) {
+          files[p.file] = p;
+          const all = Object.values(files),
+            loaded = all.reduce((a, f) => a + (f.loaded || 0), 0),
+            total = all.reduce((a, f) => a + (f.total || 0), 0);
+          best = Math.max(best, total ? loaded / total : 0);
+          onStatus(
+            "Downloading the speech model… " + Math.round(best * 100) + "%",
+          );
+        } else if (p.status === "ready") onStatus("Listening to your video…");
+      },
+    }).catch((e) => {
+      delete pipes[kind];
+      throw new CaptionError(
+        "Could not load the speech model (" +
+          (e && e.message ? e.message : e) +
+          "). Check your connection and try again.",
+      );
+    });
+    return pipes[kind];
+  }
+  /** 16 kHz mono samples of a video or audio file's sound. */
+  async function toMono16k(source) {
+    if (source instanceof AudioBuffer) return resample(source);
+    let buf;
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    try {
+      buf = await ac.decodeAudioData(await source.arrayBuffer());
+    } catch (e) {
+      throw new CaptionError(
+        "This video has no sound this browser can read, so there is nothing to caption.",
+      );
+    } finally {
+      if (ac.close) ac.close();
+    }
+    return resample(buf);
+  }
+  async function resample(buf) {
+    const off = new OfflineAudioContext(
+        1,
+        Math.max(1, Math.ceil(buf.duration * 16000)),
+        16000,
+      ),
+      src = off.createBufferSource();
+    src.buffer = buf;
+    src.connect(off.destination);
+    src.start();
+    return (await off.startRendering()).getChannelData(0);
+  }
+  const noise = (t) => /^[\[(<*♪].*[\])>*♪]$/.test(t.trim()) || !t.trim();
+  /** Whisper's phrases cut into caption lines of a few words, each with its share of the time. */
+  function toLines(chunks, total) {
+    const out = [];
+    chunks.forEach((c, i) => {
+      const text = String(c.text || "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (noise(text)) return;
+      const start = c.timestamp && c.timestamp[0] != null ? c.timestamp[0] : 0,
+        next =
+          chunks[i + 1] &&
+          chunks[i + 1].timestamp &&
+          chunks[i + 1].timestamp[0],
+        end =
+          c.timestamp && c.timestamp[1] != null
+            ? c.timestamp[1]
+            : next != null
+              ? next
+              : total;
+      const ws = text.split(" "),
+        n = Math.max(1, Math.ceil(ws.length / MAX_WORDS)),
+        per = Math.ceil(ws.length / n),
+        weight = ws.reduce((a, w) => a + w.length + 1, 0);
+      let used = 0;
+      for (let k = 0; k < n; k++) {
+        const part = ws.slice(k * per, (k + 1) * per);
+        if (!part.length) continue;
+        const w0 = used,
+          w1 = used + part.reduce((a, w) => a + w.length + 1, 0);
+        used = w1;
+        out.push({
+          start: start + ((end - start) * w0) / weight,
+          end: start + ((end - start) * w1) / weight,
+          text: part.join(" "),
+        });
+      }
+    });
+    return out;
+  }
+  /** Timed caption lines for a video/audio file: [{ start, end, text }]. */
+  async function transcribe(source, opt) {
+    opt = opt || {};
+    const status = opt.onStatus || (() => {});
+    status("Reading the sound of your video…");
+    const audio = await toMono16k(source);
+    if (!audio.length || audio.every((x) => Math.abs(x) < 1e-4))
+      throw new CaptionError(
+        "This video is silent, so there is nothing to caption.",
+      );
+    const asr = await getPipe(opt.lang === "multi" ? "multi" : "en", status);
+    status("Listening to your video…");
+    let res;
+    try {
+      const args = {
+        chunk_length_s: 30,
+        stride_length_s: 5,
+        return_timestamps: true,
+      };
+      if (opt.lang === "multi") args.task = "transcribe"; // an English-only model takes no task
+      res = await asr(audio, args);
+    } catch (e) {
+      throw new CaptionError(
+        "The speech model could not read that audio (" +
+          (e && e.message ? e.message : e) +
+          ").",
+      );
+    }
+    const lines = toLines(res.chunks || [], audio.length / 16000);
+    if (!lines.length)
+      throw new CaptionError(
+        "No speech was found in this video. If it is not English, choose the other language option.",
+      );
+    return lines;
+  }
+  /** Scene timings that make one scene per caption line and cover the whole video. */
+  function timings(lines, total) {
+    const n = lines.length,
+      b = lines.map((l, i) => (i === 0 ? 0 : Math.max(0, l.start)));
+    for (let i = 1; i < n; i++) b[i] = Math.max(b[i], b[i - 1] + 0.3);
+    b.push(Math.max(total, b[n - 1] + 0.6));
+    return lines.map((l, i) => {
+      const dur = b[i + 1] - b[i];
+      return {
+        dur,
+        from: Math.max(0, Math.min(l.start - b[i], dur - 0.3)),
+        to: Math.max(0.3, Math.min(l.end - b[i], dur)),
+      };
+    });
+  }
+  window.Captions = {
+    MODELS,
+    CaptionError,
+    transcribe,
+    toLines,
+    timings,
+  };
+})();

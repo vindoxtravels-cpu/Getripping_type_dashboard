@@ -1362,6 +1362,217 @@
     el.addEventListener("pointerup", end);
     el.addEventListener("pointercancel", end);
   }
+  /* ---------- Discover: edit a real video (upload, folder, link or GitHub) ---------- */
+  let vidStatus = "",
+    vidBad = false,
+    vidList = null,
+    vidLinkOpen = false,
+    vidLang = "en";
+  const fmtBytes = (n) =>
+    n >= 1e6
+      ? (n / 1e6).toFixed(1) + " MB"
+      : Math.max(1, Math.round(n / 1e3)) + " KB";
+  const langSel = (id, dis) =>
+    `<select id="${id}" ${dis || ""} title="Language spoken in the video">${[
+      ["en", "English"],
+      ["multi", "Other languages"],
+    ]
+      .map(
+        ([v, l]) =>
+          `<option value="${v}" ${v === vidLang ? "selected" : ""}>${l}</option>`,
+      )
+      .join("")}</select>`;
+  function pickHtml() {
+    return vidList
+      ? vidList
+          .map(
+            (it, i) =>
+              `<button type="button" class="vidpickitem" data-i="${i}"><span>${svg("film2", 15)} ${esc(it.name)}</span><small>${fmtBytes(it.size || 0)}</small></button>`,
+          )
+          .join("")
+      : "";
+  }
+  function videoCardHtml() {
+    const sc = S.scripts.find((x) => x.id === S.vidProj && x.footage),
+      m = sc && ClipStore.loaded().find((c) => c.id === sc.footage.id);
+    return `<section class="panel vidcard" id="vidCard">
+    <div class="vidhead"><span class="ic">${svg("film2", 18)}</span><div><b>Edit your own video</b><p class="muted small">Add a video and the studio writes auto captions from its speech, lays see-through graphics over it and renders it. You can go straight to the Studio, no script needed.</p></div></div>
+    <div class="vidactions">
+      <label class="btn primary filebtn">${svg("download", 15)} Upload video<input type="file" id="vidFile" accept="video/*" hidden></label>
+      <label class="btn filebtn">${svg("layers", 15)} Upload folder<input type="file" id="vidFolder" webkitdirectory multiple hidden></label>
+      <button type="button" class="btn" id="vidLinkBtn">${svg("link", 15)} From a link or GitHub</button>
+      <span class="vidlang">${langSel("vidLang")}</span>
+    </div>
+    <form class="vidlink" id="vidLinkForm" ${vidLinkOpen ? "" : "hidden"}><input id="vidLink" placeholder="A GitHub repo or file, a Dropbox or Google Drive share link, or a direct video link" autocomplete="off"><button class="btn primary sm" type="submit">Get video</button></form>
+    <div class="vidpick" id="vidPick">${pickHtml()}</div>
+    <p class="small ${vidBad ? "warn" : "muted"}" id="vidStatus">${esc(vidStatus)}</p>
+    ${
+      sc && m
+        ? `<div class="vidproj"><img alt="" src="${esc(m.thumb || "")}"><div class="vp-info"><b>${esc(m.name)}</b><small>${mmss(m.duration)} · ${sc.captions ? sc.captions.length + " caption lines" : "no captions yet"}${ClipStore.urlOf(sc.footage.id) ? "" : " · loading…"}</small></div>
+        <div class="row vp-actions">${langSel("vpLang")}<button type="button" class="btn sm" id="vpCaps">${svg("mic", 14)} ${sc.captions ? "New captions" : "Auto captions"}</button><button type="button" class="btn sm" id="vpDirect">${svg("sparkles", 14)} ${AI.configured() ? "Direct with Claude" : "Connect Claude"}</button><button type="button" class="btn primary sm" id="vpOpen">Open in Studio ${svg("arrow", 14)}</button><button type="button" class="linkbtn danger" id="vpDel">Remove</button></div></div>`
+        : ""
+    }
+  </section>`;
+  }
+  function bindVideoCard() {
+    const say = (t, bad) => {
+      vidStatus = t;
+      vidBad = !!bad;
+      const el = $("#vidStatus");
+      if (el) {
+        el.textContent = t;
+        el.className = "small " + (bad ? "warn" : "muted");
+      }
+    };
+    const back = () => {
+      if (onStage("feed")) viewFeed();
+    };
+    const lang = () =>
+      ($("#vidLang") || $("#vpLang") || { value: vidLang }).value;
+    async function addVideoFlow(file) {
+      vidLang = lang();
+      say("Adding your video…");
+      let sc = null;
+      try {
+        sc = await startVideoProject(file);
+        vidList = null;
+        say("Video added. Writing auto captions…");
+        try {
+          await makeCaptions(sc, vidLang, (t) => say(t));
+          say(
+            `Ready: ${sc.captions.length} caption lines. Open it in the Studio, or direct it with Claude first.`,
+          );
+        } catch (err) {
+          say(err.message + " You can try again with the button below.", true);
+        }
+      } catch (err) {
+        say(err.message, true);
+      }
+      back();
+    }
+    async function downloadAndAdd(url, name) {
+      say("Downloading… 0%");
+      try {
+        const file = await Cloud.fetchVideo(url, name, (p) =>
+          say("Downloading… " + Math.round(p * 100) + "%"),
+        );
+        await addVideoFlow(file);
+      } catch (err) {
+        say(err.message, true);
+      }
+    }
+    const pick = $("#vidPick");
+    const bindPick = () =>
+      $$("#vidPick [data-i]").forEach(
+        (b) =>
+          (b.onclick = () => {
+            const it = vidList[+b.dataset.i];
+            if (it.file) addVideoFlow(it.file);
+            else downloadAndAdd(it.url, it.fname || it.name);
+          }),
+      );
+    bindPick();
+    const vf = $("#vidFile");
+    if (vf)
+      vf.onchange = () => {
+        const f = vf.files && vf.files[0];
+        if (f) addVideoFlow(f);
+      };
+    const vd = $("#vidFolder");
+    if (vd)
+      vd.onchange = () => {
+        const vids = [...(vd.files || [])].filter(
+          (f) => Cloud.VIDEO_RE.test(f.name) || /^video\//.test(f.type),
+        );
+        if (!vids.length) {
+          say("No videos (mp4, mov, webm) in that folder.", true);
+          return;
+        }
+        vidList = vids.map((f) => ({
+          name: f.webkitRelativePath || f.name,
+          size: f.size,
+          file: f,
+        }));
+        say(
+          vids.length === 1
+            ? "One video found. Pick it."
+            : `${vids.length} videos found. Pick one.`,
+        );
+        pick.innerHTML = pickHtml();
+        bindPick();
+      };
+    $("#vidLinkBtn").onclick = () => {
+      vidLinkOpen = !vidLinkOpen;
+      $("#vidLinkForm").hidden = !vidLinkOpen;
+      if (vidLinkOpen) $("#vidLink").focus();
+    };
+    $("#vidLinkForm").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const t = Cloud.parse($("#vidLink").value);
+        if (t.kind === "repo") {
+          say("Reading the repository…");
+          const items = await Cloud.listRepo(t.owner, t.repo, t.ref, t.path);
+          if (!items.length) {
+            say(
+              "No videos (mp4, mov, webm) were found in that repository.",
+              true,
+            );
+            return;
+          }
+          vidList = items.map((i) => ({
+            name: i.path,
+            size: i.size,
+            url: i.url,
+            fname: i.name,
+          }));
+          say(
+            `${items.length} video${items.length === 1 ? "" : "s"} found in the repository. Pick one.`,
+          );
+          pick.innerHTML = pickHtml();
+          bindPick();
+        } else await downloadAndAdd(t.url, t.name);
+      } catch (err) {
+        say(err.message, true);
+      }
+    };
+    const sc = S.scripts.find((x) => x.id === S.vidProj && x.footage);
+    if (!sc) return;
+    ClipStore.list()
+      .then(() => ClipStore.ensure([sc.footage.id]))
+      .catch(() => {});
+    $("#vpCaps").onclick = async (e) => {
+      const btn = e.currentTarget;
+      vidLang = $("#vpLang").value;
+      busy(btn, true, "Working…");
+      try {
+        await makeCaptions(sc, vidLang, (t) => say(t));
+        say(`Ready: ${sc.captions.length} caption lines.`);
+      } catch (err) {
+        say(err.message, true);
+      }
+      back();
+    };
+    $("#vpDirect").onclick = (e) =>
+      directScript(sc, e.currentTarget, () => {
+        say("Claude directed the video. Open it in the Studio.");
+        back();
+      });
+    $("#vpOpen").onclick = () => {
+      S.activeId = sc.id;
+      save();
+      go(2);
+    };
+    $("#vpDel").onclick = () => {
+      if (
+        !confirm("Remove this video project, with its saved video and renders?")
+      )
+        return;
+      deleteScript(sc.id);
+      vidStatus = "";
+      back();
+    };
+  }
   function viewFeed() {
     const reels = allReels(),
       rest = reels.filter(
@@ -1385,6 +1596,7 @@
     <div class="t">${esc(f.title)}</div><div class="m">${f.mult ? `<span class="mult">${svg("flame", 13)} ${f.mult}× usual</span>` : ""}<span class="views">${svg("eye", 14)} ${esc(f.views)}</span></div></div>`;
     $("#view").innerHTML = `
   <section class="panel kbcard" id="kbCard"><div class="kbtext"><span class="ic">${svg("layers", 18)}</span><div><b>Knowledge base</b><p class="muted small">${S.kb.docs.length ? `${S.kb.docs.length} note${S.kb.docs.length === 1 ? "" : "s"} about your business. Generate scripts that use only your facts.` : "Teach Studio about your business once, then generate scripts from your own facts."}</p></div></div><div class="row"><button type="button" class="btn" id="kbOpen">${S.kb.docs.length ? "Open" : "Add notes"}</button><button type="button" class="btn primary" id="kbQuick" ${S.kb.docs.length ? "" : "disabled"}>${svg("sparkles", 16)} Generate scripts</button></div></section>
+  ${videoCardHtml()}
   <form class="importbar panel" id="importBar"><span class="ic">${svg("link", 18)}</span><input id="importUrl" placeholder="Paste an Instagram reel link to turn it into a script…" autocomplete="off"><button class="btn primary" type="submit">Import</button></form>
   <div class="fmtrow"><span class="lab">What kind of video?</span>${formatBar("fmtBar")}</div>
   <div class="toolbar"><span class="chip">${esc(S.niche)}</span><span class="chip hot">${svg("flame", 14)} Winning in your niche</span><span class="spacer"></span>
@@ -1425,6 +1637,7 @@
       <button class="btn primary wide" id="revoice" type="button" ${sel ? "" : "disabled"}>${svg("sparkles", 17)} Draft a script from this</button>
     </aside>
   </div>`;
+    bindVideoCard();
     const act = (kind) => {
       const el = $("#topReel");
       if (!el || !top) return;
@@ -1527,10 +1740,11 @@
     <div class="scripts">
       <aside class="lib">
         <button class="btn primary wide" id="impBtn" type="button">${svg("link", 16)} Import from reel link</button>
-        ${S.scripts.map((x) => `<div class="libitem ${x.id === sc.id ? "sel" : ""}"><button type="button" data-open="${x.id}"><b>${esc(x.title || "Untitled")}</b><span>${mmss(seconds(x))} · ${videoOf(x) ? "rendered" : "draft"}</span></button>${S.scripts.length > 1 ? `<button type="button" class="x" data-rm="${x.id}" title="Delete script" aria-label="Delete script">${svg("trash", 15)}</button>` : ""}</div>`).join("")}
+        ${S.scripts.filter(isGenerated).length ? `<button class="btn wide danger-o" id="delGen" type="button">${svg("trash", 15)} Delete generated (${S.scripts.filter(isGenerated).length})</button>` : ""}
+        ${S.scripts.map((x) => `<div class="libitem ${x.id === sc.id ? "sel" : ""}"><button type="button" data-open="${x.id}"><b>${esc(x.title || "Untitled")}</b><span>${mmss(seconds(x))} · ${videoOf(x) ? "rendered" : "draft"}</span></button><button type="button" class="x" data-rm="${x.id}" title="Delete script" aria-label="Delete script">${svg("trash", 15)}</button></div>`).join("")}
       </aside>
       <section class="editor panel">
-        <div class="ed-head"><input class="title-in" id="sTitle" value="${esc(sc.title)}" aria-label="Script title"><span class="chip" id="dur">${mmss(seconds(sc))}</span><span class="chip blue">${svg("link", 13)} ${esc(sc.source)}</span></div>
+        <div class="ed-head"><input class="title-in" id="sTitle" value="${esc(sc.title)}" aria-label="Script title"><span class="chip" id="dur">${mmss(seconds(sc))}</span><span class="chip blue">${svg("link", 13)} ${esc(sc.source)}</span><button type="button" class="btn sm danger-o" id="delScript">${svg("trash", 14)} Delete</button></div>
         <div class="timeline" id="timeline" aria-hidden="true">${timelineHtml(sc)}</div>
         ${breakdownHtml(sc)}
         <p class="tip">${svg("sparkles", 14)} Paste a whole caption into the hook line, or the line below it, and it splits into lines. Paste a reel link to import it.</p>
@@ -1635,15 +1849,31 @@
       $$("[data-rm]").forEach(
         (b) =>
           (b.onclick = () => {
-            if (!confirm("Delete this script?")) return;
-            revokeVideo(b.dataset.rm);
-            ClipStore.removeRender(b.dataset.rm).catch(() => {});
-            S.scripts = S.scripts.filter((x) => x.id !== b.dataset.rm);
-            if (S.activeId === b.dataset.rm) S.activeId = null;
-            save();
+            if (!confirm("Delete this script and its saved video?")) return;
+            deleteScript(b.dataset.rm);
             viewScript();
           }),
       );
+      const ds = $("#delScript");
+      if (ds)
+        ds.onclick = () => {
+          if (!confirm("Delete this script and its saved video?")) return;
+          deleteScript(sc.id);
+          viewScript();
+        };
+      const dg = $("#delGen");
+      if (dg)
+        dg.onclick = () => {
+          const list = S.scripts.filter(isGenerated);
+          if (
+            !confirm(
+              `Delete ${list.length} generated script${list.length === 1 ? "" : "s"} (written by Claude or imported from reels), with their saved videos? Your own blank scripts and video projects stay.`,
+            )
+          )
+            return;
+          list.forEach((x) => deleteScript(x.id));
+          viewScript();
+        };
       $$("[data-hookalt]").forEach(
         (b) =>
           (b.onclick = () => {
@@ -1878,10 +2108,19 @@
   };
   const planFor = (sc) => {
     const vo = VO.get(sc.id),
-      foot = footageFor(sc);
+      foot = footageFor(sc),
+      caps =
+        foot &&
+        !vo &&
+        sc.captions &&
+        sc.captions.length === sc.blocks.filter((b) => b.text.trim()).length
+          ? Captions.timings(sc.captions, foot.duration)
+          : null;
     return RV.plan(sc, {
       clips: foot ? null : clipPlanFor(sc),
       footage: foot,
+      timings: caps,
+      noOutro: !!caps,
       handle: handle(),
       wps: wps(sc),
       audioDuration: vo ? vo.duration : foot ? Math.min(foot.duration, 90) : 0,
@@ -1917,6 +2156,142 @@
             : "Working…"
           : "Not started";
   }
+  /** Direct the video with Claude: theme, pace, effects and icons for every scene. onDone replaces the redraw of the Studio. */
+  async function directScript(sc, btn, onDone) {
+    if (!AI.configured()) {
+      openApi();
+      return false;
+    }
+    const keepLay = sc.footage ? sc.style.fx.layout : null;
+    busy(btn, true, "Claude is directing…");
+    try {
+      const useClips =
+        S.format === "humour" || (sc.clips && sc.clips.some(Boolean));
+      await ClipStore.list();
+      const d = await AI.direct({
+        title: sc.title,
+        blocks: sc.blocks,
+        themes: fmtThemes().map((t) => t.name),
+        fx: RV.FX_OPTIONS,
+        catalog: DIRECTOR_CATALOG(),
+        presets: Object.keys(RV.PRESETS),
+        format: RV.formatById(S.format).name,
+        clips: useClips ? clipMetas().map(clipUse) : null,
+        frames: REFS.get(sc.id) || null,
+        refNote: sc.refNote || "",
+      });
+      sc.dir = sc.blocks.map((b, i) => {
+        const s = d.scenes[i] || {};
+        return {
+          motif: RV.MOTIFS.includes(s.motif)
+            ? s.motif
+            : s.motif === "none"
+              ? "none"
+              : null,
+          emphasis: Array.isArray(s.emphasis)
+            ? s.emphasis
+                .slice(0, 3)
+                .flatMap((w) => String(w).split(/\s+/))
+                .filter(Boolean)
+                .slice(0, 5)
+            : [],
+        };
+      });
+      if (useClips && clipMetas().length) {
+        sc.clips = sc.blocks.map((b, i) => {
+          const s = d.scenes[i] || {};
+          return b.text.trim() && clipMetas().some((c) => c.id === s.clip)
+            ? { clip: s.clip, start: Math.max(0, +s.start || 0) }
+            : null;
+        });
+        if (!sc.clips.some(Boolean)) await assignClips(sc);
+        else sc.clipsBy = "Claude";
+      }
+      if (themeByName(d.theme)) sc.style.theme = d.theme;
+      if (PACES[d.pace]) sc.style.pace = d.pace;
+      Object.entries(d.fx || {}).forEach(([k, val]) => {
+        if (RV.FX_OPTIONS[k] && RV.FX_OPTIONS[k].includes(val))
+          sc.style.fx[k] = val;
+      });
+      if (d.switches && d.switches.length) {
+        const on = new Set(d.switches);
+        RV.SWITCHES.forEach(([k]) => {
+          if (k !== "motifs" && k !== "clips") sc.style.fx[k] = on.has(k);
+        });
+      }
+      if (d.styleNote) {
+        sc.styleNote = d.styleNote;
+        if (REFS.has(sc.id)) sc.refNote = d.styleNote; // later runs keep matching it without the frames
+      }
+      if (keepLay) sc.style.fx.layout = keepLay;
+      invalidate(sc);
+      save();
+      await ensureClips(sc);
+      toast("Claude directed the video");
+      if (onDone) onDone();
+      else viewProduction();
+      return true;
+    } catch (err) {
+      busy(btn, false);
+      toast(err.message);
+      return false;
+    }
+  }
+  /** Write the captions of a script from the speech in its own video. */
+  async function makeCaptions(sc, lang, say) {
+    if (!sc.footage) throw new Error("Add a video first.");
+    const blob = await ClipStore.blob(sc.footage.id);
+    if (!blob) throw new Error("Your video file is missing. Add it again.");
+    const lines = await Captions.transcribe(blob, { lang, onStatus: say });
+    sc.blocks = lines.map((l, i) => ({
+      type: i === 0 ? "hook" : "body",
+      text: l.text,
+    }));
+    sc.captions = lines.map((l) => ({ start: l.start, end: l.end }));
+    sc.dir = [];
+    sc.hooks = [];
+    if (!sc.capPosSet) {
+      sc.capPosSet = true;
+      sc.style.fx.layout = "bottom"; // captions usually sit low on a real video
+    }
+    invalidate(sc);
+    save();
+  }
+  /** A script for a video of your own: the file is stored, captions and graphics are laid over it. */
+  async function startVideoProject(file) {
+    const m = await ClipStore.add(file, { footage: true });
+    const sc = scriptFrom(
+      [{ type: "hook", text: "Your video" }],
+      file.name.replace(/\.[^.]+$/, ""),
+      "My video",
+    );
+    sc.footage = { id: m.id, sound: true, opacity: 80, scrim: 20 };
+    sc.style.fx.outline = true;
+    sc.style.fx.layout = "bottom";
+    sc.capPosSet = true;
+    sc.style.fx.graphic = "scene";
+    sc.style.fx.gset = RV.GFX.map((g) => g[0]);
+    addScript(sc);
+    S.vidProj = sc.id;
+    await ClipStore.ensure([m.id]);
+    save();
+    return sc;
+  }
+  /** Remove a script with everything saved for it: its finished video, its uploaded video and its voice-over. */
+  function deleteScript(id) {
+    const sc = S.scripts.find((x) => x.id === id);
+    if (!sc) return;
+    revokeVideo(id);
+    ClipStore.removeRender(id).catch(() => {});
+    if (sc.footage) ClipStore.remove(sc.footage.id).catch(() => {});
+    dropVoice(id);
+    S.scripts = S.scripts.filter((x) => x.id !== id);
+    if (S.vidProj === id) S.vidProj = null;
+    if (S.activeId === id) S.activeId = null;
+    save();
+  }
+  const isGenerated = (sc) =>
+    !["Blank", "My video", "none"].includes(sc.source);
   function viewProduction() {
     const sc0 = active();
     if (sc0.footage && !ClipStore.urlOf(sc0.footage.id))
@@ -2040,7 +2415,21 @@
             ? `<div class="footcard"><img alt="" src="${esc(footMeta.thumb || "")}"><div><b>${esc(footMeta.name)}</b><small>${mmss(footMeta.duration)} · ${footMeta.w}×${footMeta.h}${footageFor(sc) ? "" : " · loading…"}</small></div><button type="button" class="linkbtn danger" id="footClear" ${dis}>Remove</button></div>
         <div class="fxrow"><span>Graphics opacity</span><div class="seg" id="footOp">${[100, 80, 60, 40].map((n) => `<button type="button" data-op="${n}" class="${(sc.footage.opacity || 80) === n ? "on" : ""}" ${dis}>${n}%</button>`).join("")}</div></div>
         <div class="fxrow"><span>Dim the video</span><div class="seg" id="footDim">${[0, 20, 35, 50].map((n) => `<button type="button" data-dim="${n}" class="${(sc.footage.scrim == null ? 20 : sc.footage.scrim) === n ? "on" : ""}" ${dis}>${n}%</button>`).join("")}</div></div>
-        <div class="switches"><label class="switch"><input type="checkbox" id="footSound" ${sc.footage.sound !== false ? "checked" : ""} ${dis}><span class="knob"></span><span>Keep the video's own sound</span></label></div>`
+        <div class="switches"><label class="switch"><input type="checkbox" id="footSound" ${sc.footage.sound !== false ? "checked" : ""} ${dis}><span class="knob"></span><span>Keep the video's own sound</span></label></div>
+        <div class="capbox"><div class="lab">Auto captions</div>
+          <p class="muted small">${sc.captions ? `${sc.captions.length} caption lines from your video's speech. Change the words in Scripts; they stay timed to the speech.` : "Write the captions from the speech in your video. It runs in this browser, so the sound is never uploaded. The first time it downloads a small speech model."}</p>
+          <div class="row"><select id="capLang" ${dis}><option value="en">English</option><option value="multi">Other languages</option></select><button type="button" class="btn sm primary" id="capGo" ${dis}>${svg("mic", 14)} ${sc.captions ? "Generate again" : "Generate auto captions"}</button></div>
+          <p class="small" id="capNote"></p>
+          <div class="fxrow"><span>Caption position</span><div class="seg" id="capPos">${[
+            ["top", "Top"],
+            ["center", "Middle"],
+            ["bottom", "Bottom"],
+          ]
+            .map(
+              ([k, l]) =>
+                `<button type="button" data-pos="${k}" class="${sc.style.fx.layout === k ? "on" : ""}" ${dis}>${l}</button>`,
+            )
+            .join("")}</div></div></div>`
             : `<p class="muted small">Add your own video and the studio lays captions and see-through graphics over it, timed to your script. The result is as long as your video (up to 90 seconds) unless you add a voice-over.</p>`
         }
         <p class="muted small">Stored only in this browser: your video and your finished renders are kept on this device and never uploaded (they are lost if you clear this site's data). Press Download on a finished video to save a copy to your computer.</p>
@@ -2088,8 +2477,9 @@
         <div class="ph"><h3>Your video</h3><span class="chip">${(v.ext || "mp4").toUpperCase()}${v.size ? " · " + (v.size / 1e6).toFixed(1) + " MB" : ""}${v.duration ? " · " + mmss(v.duration) : ""}</span></div>
         <div class="res"><video class="result-video" src="${esc(v.url)}" controls playsinline loop></video>
           <div class="res-side"><a class="btn primary wide" href="${esc(v.url)}" download="${slug(sc.title)}.${v.ext || "mp4"}" ${v.external ? 'target="_blank" rel="noopener"' : ""}>${svg("download", 17)} Download</a>
-            <button class="btn wide" id="sched" type="button">${svg("calendar", 16)} Schedule post</button>
-            <p class="muted small">${v.ext === "webm" ? "Your browser saved WebM. Instagram needs MP4: <code>ffmpeg -i video.webm -c:v libx264 -pix_fmt yuv420p -c:a aac out.mp4</code>" : v.external ? "Returned by your webhook." : "Videos live in this tab. Download it to keep it."}</p></div></div>`
+            ${IG.connected() ? `<button class="btn primary wide" id="sched" type="button">${svg("calendar", 16)} Schedule to Instagram</button>` : `<button class="btn wide" id="sched" type="button">${svg("calendar", 16)} Schedule post</button><p class="muted small">Connect Instagram (bottom left) to post this straight from the calendar.</p>`}
+            <button class="btn wide danger-o" id="delVideo" type="button">${svg("trash", 15)} Delete video</button>
+            <p class="muted small">${v.ext === "webm" ? "Your browser saved WebM. Instagram needs MP4: <code>ffmpeg -i video.webm -c:v libx264 -pix_fmt yuv420p -c:a aac out.mp4</code>" : v.external ? "Returned by your webhook." : "Saved in this browser. Press Download to keep a copy on your computer."}</p></div></div>`
           : `<div class="ph"><h3>Your video</h3></div><p class="muted">Press <b>Render video</b>. A ${mmss(p.duration)} reel takes about ${mmss(p.duration)} to render, because it is recorded in real time. Keep this tab open.</p>`
       }</section>
     </div>
@@ -2197,6 +2587,32 @@
             sc.footage.scrim = +b.dataset.dim;
           })),
     );
+    $$("#capPos [data-pos]").forEach(
+      (b) =>
+        (b.onclick = () =>
+          change(() => {
+            sc.style.fx.layout = b.dataset.pos;
+          })),
+    );
+    const cg = $("#capGo");
+    if (cg)
+      cg.onclick = async () => {
+        const note = $("#capNote");
+        busy(cg, true, "Working…");
+        try {
+          await makeCaptions(sc, $("#capLang").value, (t) => {
+            if (note) note.textContent = t;
+          });
+          toast("Auto captions ready · " + sc.captions.length + " lines");
+          viewProduction();
+        } catch (err) {
+          busy(cg, false);
+          if (note) {
+            note.className = "warn small";
+            note.textContent = err.message;
+          }
+        }
+      };
     const fs = $("#footSound");
     if (fs)
       fs.onchange = () =>
@@ -2321,82 +2737,7 @@
       save();
       viewProduction();
     };
-    $("#direct").onclick = async (e) => {
-      if (!AI.configured()) {
-        openApi();
-        return;
-      }
-      const btn = e.currentTarget;
-      busy(btn, true, "Claude is directing…");
-      try {
-        const useClips =
-          S.format === "humour" || (sc.clips && sc.clips.some(Boolean));
-        await ClipStore.list();
-        const d = await AI.direct({
-          title: sc.title,
-          blocks: sc.blocks,
-          themes: fmtThemes().map((t) => t.name),
-          fx: RV.FX_OPTIONS,
-          catalog: DIRECTOR_CATALOG(),
-          presets: Object.keys(RV.PRESETS),
-          format: RV.formatById(S.format).name,
-          clips: useClips ? clipMetas().map(clipUse) : null,
-          frames: REFS.get(sc.id) || null,
-          refNote: sc.refNote || "",
-        });
-        sc.dir = sc.blocks.map((b, i) => {
-          const s = d.scenes[i] || {};
-          return {
-            motif: RV.MOTIFS.includes(s.motif)
-              ? s.motif
-              : s.motif === "none"
-                ? "none"
-                : null,
-            emphasis: Array.isArray(s.emphasis)
-              ? s.emphasis
-                  .slice(0, 3)
-                  .flatMap((w) => String(w).split(/\s+/))
-                  .filter(Boolean)
-                  .slice(0, 5)
-              : [],
-          };
-        });
-        if (useClips && clipMetas().length) {
-          sc.clips = sc.blocks.map((b, i) => {
-            const s = d.scenes[i] || {};
-            return b.text.trim() && clipMetas().some((c) => c.id === s.clip)
-              ? { clip: s.clip, start: Math.max(0, +s.start || 0) }
-              : null;
-          });
-          if (!sc.clips.some(Boolean)) await assignClips(sc);
-          else sc.clipsBy = "Claude";
-        }
-        if (themeByName(d.theme)) sc.style.theme = d.theme;
-        if (PACES[d.pace]) sc.style.pace = d.pace;
-        Object.entries(d.fx || {}).forEach(([k, val]) => {
-          if (RV.FX_OPTIONS[k] && RV.FX_OPTIONS[k].includes(val))
-            sc.style.fx[k] = val;
-        });
-        if (d.switches && d.switches.length) {
-          const on = new Set(d.switches);
-          RV.SWITCHES.forEach(([k]) => {
-            if (k !== "motifs" && k !== "clips") sc.style.fx[k] = on.has(k);
-          });
-        }
-        if (d.styleNote) {
-          sc.styleNote = d.styleNote;
-          if (REFS.has(sc.id)) sc.refNote = d.styleNote; // later runs keep matching it without the frames
-        }
-        invalidate(sc);
-        save();
-        await ensureClips(sc);
-        toast("Claude directed the video");
-        viewProduction();
-      } catch (err) {
-        busy(btn, false);
-        toast(err.message);
-      }
-    };
+    $("#direct").onclick = (e) => directScript(sc, e.currentTarget);
     const nk = $("#nudgeKey");
     if (nk) nk.onclick = openApi;
     bindVoicePanel(sc);
@@ -2411,6 +2752,20 @@
       };
     const sh = $("#sched");
     if (sh) sh.onclick = () => openSchedule(sc.id, null);
+    const dv = $("#delVideo");
+    if (dv)
+      dv.onclick = () => {
+        if (
+          !confirm(
+            "Delete this finished video? The script stays, and you can render it again.",
+          )
+        )
+          return;
+        invalidate(sc);
+        save();
+        toast("Video deleted");
+        viewProduction();
+      };
     paint(sc);
   }
   /* ---------- voice-over (Edge voices, ElevenLabs or your own recording) ---------- */

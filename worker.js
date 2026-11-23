@@ -116,9 +116,88 @@ async function verbaSession(req, url) {
   return json({ id: j.id });
 }
 
+/* Fetches a video link for the browser when the host does not let other sites read it (Dropbox, Google Drive, GitHub
+ * release files). Only a short list of hosts, every redirect is checked against it, https only, at most 150 MB, and
+ * only for this site's own pages. Nothing is stored. */
+const FETCH_HOSTS = [
+  /^github\.com$/,
+  /^raw\.githubusercontent\.com$/,
+  /^objects\.githubusercontent\.com$/,
+  /^release-assets\.githubusercontent\.com$/,
+  /^(www\.)?dropbox\.com$/,
+  /(^|\.)dropboxusercontent\.com$/,
+  /^drive\.google\.com$/,
+  /^drive\.usercontent\.google\.com$/,
+  /(^|\.)googleusercontent\.com$/,
+];
+const FETCH_MAX = 150 * 1024 * 1024;
+const hostOk = (u) =>
+  u.protocol === "https:" && FETCH_HOSTS.some((re) => re.test(u.hostname));
+async function fetchRelay(req, url) {
+  if (req.method !== "GET") return json({ error: "Method not allowed" }, 405);
+  const origin = req.headers.get("origin");
+  if (
+    (origin && origin !== url.origin) ||
+    req.headers.get("sec-fetch-site") === "cross-site"
+  )
+    return json({ error: "Forbidden" }, 403);
+  let target;
+  try {
+    target = new URL(url.searchParams.get("url") || "");
+  } catch (e) {
+    return json({ error: "Bad address" }, 400);
+  }
+  let up = null;
+  for (let hop = 0; hop < 6; hop++) {
+    if (!hostOk(target))
+      return json({ error: "That host is not allowed." }, 400);
+    up = await fetch(target.toString(), {
+      redirect: "manual",
+      headers: { "user-agent": "VVISA-Studio" },
+    });
+    if (up.status >= 300 && up.status < 400 && up.headers.get("location")) {
+      try {
+        target = new URL(up.headers.get("location"), target);
+      } catch (e) {
+        return json({ error: "Bad redirect" }, 502);
+      }
+      continue;
+    }
+    break;
+  }
+  if (!up || !up.ok || !up.body)
+    return json({ error: "The link answered with an error." }, 502);
+  const len = +up.headers.get("content-length") || 0;
+  if (len > FETCH_MAX)
+    return json({ error: "That video is over 150 MB." }, 413);
+  let seen = 0;
+  const cap = new TransformStream({
+    transform(chunk, ctl) {
+      seen += chunk.byteLength;
+      if (seen > FETCH_MAX) ctl.error(new Error("too large"));
+      else ctl.enqueue(chunk);
+    },
+  });
+  const h = new Headers({
+    "content-type":
+      up.headers.get("content-type") || "application/octet-stream",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  if (len) h.set("content-length", String(len));
+  return new Response(up.body.pipeThrough(cap), { status: 200, headers: h });
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if (url.pathname === "/api/fetch") {
+      try {
+        return await fetchRelay(req, url);
+      } catch (e) {
+        return json({ error: "Could not fetch that link." }, 502);
+      }
+    }
     if (url.pathname === "/api/verba/session") {
       try {
         return await verbaSession(req, url);
