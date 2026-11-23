@@ -31,6 +31,11 @@
         "Could not load the speech model library. Check your connection and try again.",
       );
     }
+    /* on the deployed site the model files come through this site's own server (Hugging Face does not answer it directly) */
+    if (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+      lib.env.remoteHost = location.origin + "/api/hf/";
+      lib.env.remotePathTemplate = "{model}/resolve/{revision}/";
+    }
     return lib;
   }
   async function getPipe(kind, onStatus) {

@@ -9,6 +9,25 @@ const check = (name, ok, detail = "") => {
 const seen = [];
 globalThis.fetch = async (url, init) => {
   seen.push({ url: String(url), init });
+  if (
+    String(url) ===
+    "https://huggingface.co/Xenova/whisper-tiny.en/resolve/main/config.json"
+  )
+    return new Response('{"model_type":"whisper"}', {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  if (
+    String(url).startsWith(
+      "https://huggingface.co/Xenova/whisper-tiny.en/resolve/main/onnx/big",
+    )
+  )
+    return new Response(null, {
+      status: 302,
+      headers: { location: "https://cas-bridge.xethub.hf.co/abc/model.onnx" },
+    });
+  if (String(url) === "https://cas-bridge.xethub.hf.co/abc/model.onnx")
+    return new Response("MODEL", { status: 200 });
   if (String(url).startsWith("https://www.dropbox.com/s/ok/"))
     return new Response("VIDEO", {
       status: 200,
@@ -116,6 +135,20 @@ r = await call(
   { headers: { origin: "https://evil.example" } },
 );
 check("the link relay is for this site's own pages", r.status === 403);
+r = await call("/api/hf/Xenova/whisper-tiny.en/resolve/main/config.json");
+check(
+  "the speech model relay passes a Whisper model file through, cached for a year",
+  r.status === 200 &&
+    (await r.text()).includes("whisper") &&
+    /immutable/.test(r.headers.get("cache-control")),
+);
+r = await call("/api/hf/Xenova/whisper-tiny.en/resolve/main/onnx/big.onnx");
+check(
+  "it follows a redirect to Hugging Face's own storage",
+  r.status === 200 && (await r.text()) === "MODEL",
+);
+r = await call("/api/hf/someone/other-model/resolve/main/config.json");
+check("it only serves Whisper models", r.status === 404);
 r = await post("/api/oauth/register", "{nope", "application/json");
 check("register refuses bad JSON", r.status === 400);
 

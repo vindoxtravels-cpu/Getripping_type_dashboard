@@ -188,9 +188,68 @@ async function fetchRelay(req, url) {
   return new Response(up.body.pipeThrough(cap), { status: 200, headers: h });
 }
 
+/* The speech model for auto captions lives on Hugging Face, which does not answer requests from this site's address.
+ * This relay passes the model files through (only the Whisper speech models, only GET, redirects checked against
+ * Hugging Face's own hosts) and lets the browser keep them for a year. */
+const HF_PATH =
+  /^\/api\/hf\/((?:Xenova|onnx-community)\/whisper-[\w.-]+)\/resolve\/([\w.-]+)\/(.+)$/;
+const HF_HOSTS = [
+  /^huggingface\.co$/,
+  /(^|\.)huggingface\.co$/,
+  /(^|\.)hf\.co$/,
+];
+async function hfRelay(req, url) {
+  if (req.method !== "GET") return json({ error: "Method not allowed" }, 405);
+  if (req.headers.get("sec-fetch-site") === "cross-site")
+    return json({ error: "Forbidden" }, 403);
+  const m = HF_PATH.exec(url.pathname);
+  if (!m || m[3].includes("..")) return json({ error: "Not found" }, 404);
+  let target = new URL(
+    `https://huggingface.co/${m[1]}/resolve/${m[2]}/${m[3]}`,
+  );
+  let up = null;
+  for (let hop = 0; hop < 6; hop++) {
+    if (
+      target.protocol !== "https:" ||
+      !HF_HOSTS.some((re) => re.test(target.hostname))
+    )
+      return json({ error: "That host is not allowed." }, 400);
+    up = await fetch(target.toString(), {
+      redirect: "manual",
+      headers: { "user-agent": "VVISA-Studio" },
+    });
+    if (up.status >= 300 && up.status < 400 && up.headers.get("location")) {
+      target = new URL(up.headers.get("location"), target);
+      continue;
+    }
+    break;
+  }
+  if (!up || !up.ok || !up.body)
+    return json(
+      { error: "The model file was not found." },
+      up && up.status === 404 ? 404 : 502,
+    );
+  const h = new Headers({
+    "content-type":
+      up.headers.get("content-type") || "application/octet-stream",
+    "cache-control": "public, max-age=31536000, immutable",
+    "x-content-type-options": "nosniff",
+  });
+  const len = up.headers.get("content-length");
+  if (len) h.set("content-length", len);
+  return new Response(up.body, { status: 200, headers: h });
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if (url.pathname.startsWith("/api/hf/")) {
+      try {
+        return await hfRelay(req, url);
+      } catch (e) {
+        return json({ error: "Could not fetch the model file." }, 502);
+      }
+    }
     if (url.pathname === "/api/fetch") {
       try {
         return await fetchRelay(req, url);
