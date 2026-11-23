@@ -249,6 +249,35 @@
   async function viaOpenRouter(system, user, max, images) {
     if (!state.orModel)
       throw new AIError("Pick a model for OpenRouter first.", { nokey: true });
+    if (!(images && images.length))
+      return orCall(state.orModel, system, user, max);
+    /* Pictures only work on models that can see them. A text-only model rejects them (or ignores them), so use the
+     * best vision model OpenRouter offers for the frames instead of failing. */
+    let rows = [];
+    try {
+      rows = await orModels();
+    } catch (e) {
+      /* the list is optional here */
+    }
+    const known = rows.find((m) => m.id === state.orModel);
+    const fallback = rows.length ? pickDefaultModel(rows) : "";
+    if (known && !known.vision && fallback && fallback !== state.orModel)
+      return orCall(fallback, system, user, max, images);
+    try {
+      return await orCall(state.orModel, system, user, max, images);
+    } catch (e) {
+      const unseen =
+        /image|vision|modalit|multimodal|input|support/i.test(
+          e.message || "",
+        ) ||
+        e.status === 404 ||
+        e.status === 400 ||
+        /empty answer/i.test(e.message || "");
+      if (!unseen || !fallback || fallback === state.orModel) throw e;
+      return orCall(fallback, system, user, max, images);
+    }
+  }
+  async function orCall(model, system, user, max, images) {
     const content =
       images && images.length
         ? [
@@ -269,7 +298,7 @@
           "X-Title": "Reel Studio",
         },
         body: JSON.stringify({
-          model: state.orModel,
+          model,
           max_tokens: max,
           messages: [
             { role: "system", content: system },
@@ -724,7 +753,7 @@ Notes on the effects:
 ${catalog.notes}
 ${presets && presets.length ? "Ready-made presets (you may start from one, then adjust): " + presets.join(", ") + ".\n" : ""}${lib}SCENES:
 ${scenes}
-Return {"scenes":[{"motif":"...","emphasis":["..."],"clip":"","start":0,"why":"..."}],"theme":"...","pace":"...","fx":{"caption":"...","transition":"...","camera":"...","particles":"...","layout":"...","mark":"...","annot":"...","orbit":"...","look":"..."},"switches":["..."],"styleNote":"one or two sentences on the look you chose and why"} with exactly ${blocks.length} scenes in order.`;
+Return {"scenes":[{"motif":"...","emphasis":["..."],"clip":"","start":0,"why":"..."}],"theme":"...","pace":"...","fx":{"caption":"...","transition":"...","camera":"...","particles":"...","layout":"...","mark":"...","annot":"...","graphic":"...","orbit":"...","look":"..."},"switches":["..."],"styleNote":"one or two sentences on the look you chose and why"} with exactly ${blocks.length} scenes in order.`;
     const j =
       frames && frames.length
         ? await askVision({

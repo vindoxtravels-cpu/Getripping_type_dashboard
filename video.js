@@ -124,6 +124,21 @@
       clips: true,
     },
     {
+      id: "motion",
+      name: "Motion graphics",
+      hint: "Animated numbers, charts, steps and shapes built from your script",
+      themes: [
+        "Software / SaaS",
+        "Aurora",
+        "Minimal",
+        "Glass",
+        "UI",
+        "Editorial",
+        "Blueprint",
+        "Luxury",
+      ],
+    },
+    {
       id: "comic",
       name: "Comic & cartoon",
       hint: "Bold, drawn and playful",
@@ -224,6 +239,7 @@
     layout: "center",
     mark: "pill",
     annot: "none",
+    graphic: "none",
     alternate: false,
     clipfit: "crop",
     outline: false,
@@ -246,6 +262,7 @@
     layout: ["center", "top", "bottom"],
     mark: ["pill", "underline", "circle", "strike", "stamp", "tag"],
     annot: ["none", "reticle", "radar", "marks"],
+    graphic: ["none", "auto"],
     orbit: ORBITS,
     look: LOOKS,
     caption: [
@@ -276,6 +293,7 @@
       "whip",
       "burn",
       "pixels",
+      "morph",
     ],
     camera: [
       "push",
@@ -340,6 +358,7 @@
     layout: "center",
     mark: "pill",
     annot: "none",
+    graphic: "none",
     alternate: false,
     clipfit: "crop",
     outline: false,
@@ -468,6 +487,16 @@
       particles: "none",
       motifs: false,
       clipfit: "crop",
+    }),
+    "Motion graphics": Object.assign({}, OFF, {
+      layout: "top",
+      caption: "blur",
+      camera: "push",
+      transition: "morph",
+      particles: "none",
+      mark: "underline",
+      graphic: "auto",
+      alternate: true,
     }),
     "Annotated explainer": Object.assign({}, OFF, {
       layout: "top",
@@ -2510,6 +2539,384 @@
   }
 
   /* ---------- animated icons that match each scene ---------- */
+  /* ---------- Motion graphics: Remotion-style graphics built from the script's own words ----------
+   * Follows the Motion Design skill's rules: the subject sits dead centre, something is always moving, every scene
+   * change is a shape that grows or shrinks into the next one, text rises from blurred to sharp, and moves ease out
+   * fast then slow. graphicOf() reads a scene's line and picks a graphic; drawGraphic() animates it. */
+  const easeOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+  const NUM_RE = /([$€£]?)(\d[\d,]*(?:\.\d+)?)\s*(%|[kKmMbB]\b|[xX]\b)?/;
+  const GROWTH_RE =
+    /grow|growth|scale|sales|mrr|users|traffic|views|followers|increase|results|double|triple|rise|climb|up\b|more\b|boost|revenue|profit/i;
+  const shortWords = (str, n, fromEnd) => {
+    const w = words(str).map((x) => x.replace(/^[^\w$€£%]+|[^\w%]+$/g, ""));
+    const keep = w.filter(Boolean);
+    const out = (fromEnd ? keep.slice(-n) : keep.slice(0, n)).join(" ");
+    return out.replace(
+      /(\s+(with|than|they|the|a|an|and|to|of|in|is|are))+$/i,
+      "",
+    );
+  };
+  /** Which graphic suits this line: { kind: stat | compare | steps | bars | flow, ... } or null. */
+  function graphicOf(s) {
+    if (s.gfx !== undefined) return s.gfx;
+    const t = s.text;
+    let g = null;
+    if (s.type !== "outro") {
+      const m = t.match(NUM_RE),
+        val = m ? parseFloat(m[2].replace(/,/g, "")) : NaN,
+        strong = m && (m[1] || m[3] || val >= 10);
+      const cmp = t.split(
+        /\b(?:vs\.?|versus|instead of|rather than|compared to|but)\b/i,
+      );
+      const items = t
+        .split(/[,;]|\band\b|\bthen\b|\bnext\b|\bfinally\b|\.\s+/i)
+        .map((x) => shortWords(x, 4))
+        .filter((x) => x.length > 1);
+      if (cmp.length === 2 && cmp[0].trim() && cmp[1].trim())
+        g = {
+          kind: "compare",
+          a: shortWords(cmp[0], 3, true),
+          b: shortWords(cmp[1], 3),
+        };
+      else if (strong) {
+        const after = t
+            .slice(m.index + m[0].length)
+            .replace(/^[\s,.]*(?:in|of|a|an|the|with|for)\b\s*/i, ""),
+          rest = shortWords(after, 3).length > 1 ? after : t.replace(m[0], " ");
+        g = {
+          kind: "stat",
+          value: val,
+          pre: m[1] || "",
+          suf: (m[3] || "").toLowerCase() === "x" ? "x" : m[3] || "",
+          ring: m[3] === "%" ? clamp(val / 100) : 0.78,
+          label: shortWords(rest, 3).toUpperCase(),
+        };
+      } else if (
+        /\b(step|steps|first|second|third|then|next|finally)\b/i.test(t) &&
+        items.length >= 2
+      )
+        g = { kind: "steps", items: items.slice(0, 3) };
+      else if (GROWTH_RE.test(t))
+        g = { kind: "bars", label: shortWords(t.replace(NUM_RE, " "), 3) };
+      else if (items.length >= 3)
+        g = { kind: "steps", items: items.slice(0, 3) };
+      else g = { kind: "flow" };
+    }
+    s.gfx = g;
+    return g;
+  }
+  function gText(ctx, str, x, y, size, color, align, weight) {
+    ctx.font = `${weight || 800} ${size}px ${FONT}`;
+    ctx.fillStyle = color;
+    ctx.textAlign = align || "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(str, x, y);
+  }
+  /** Fit one line of text to a width by shrinking it. */
+  function fitSize(ctx, str, size, maxW, weight) {
+    ctx.font = `${weight || 800} ${size}px ${FONT}`;
+    const w = ctx.measureText(str).width;
+    return w > maxW ? Math.floor((size * maxW) / w) : size;
+  }
+  function drawGraphic(ctx, p, s, ta, stx, th) {
+    const g = graphicOf(s);
+    if (!g) return;
+    const cx = W / 2,
+      big = TOP_LAYOUT,
+      cy = big ? H * 0.62 : H * 0.27,
+      k = big ? 1 : 0.5,
+      e = easeOutCubic(clamp(stx / 0.7)),
+      fg = th.fg;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(k, k);
+    ctx.globalAlpha *= clamp(stx / 0.2);
+    if ("filter" in ctx && e < 1)
+      ctx.filter = `blur(${((1 - e) * 14).toFixed(1)}px)`;
+    if (g.kind === "stat") {
+      const R = 190,
+        prog = easeOutExpo(clamp((stx - 0.1) / 1.3));
+      ctx.lineCap = "round";
+      ctx.strokeStyle = rgba(fg, 0.12);
+      ctx.lineWidth = 24;
+      ctx.beginPath();
+      ctx.arc(0, 0, R, 0, 6.3);
+      ctx.stroke();
+      ctx.strokeStyle = th.ac;
+      ctx.beginPath();
+      ctx.arc(0, 0, R, -Math.PI / 2, -Math.PI / 2 + 6.2832 * g.ring * prog);
+      ctx.stroke();
+      ctx.save();
+      ctx.rotate(ta * 0.4);
+      ctx.strokeStyle = rgba(th.ac2, 0.55);
+      ctx.lineWidth = 3;
+      ctx.setLineDash([2, 16]);
+      ctx.beginPath();
+      ctx.arc(0, 0, R + 34, 0, 6.3);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = rgba(th.ac, 0.1);
+      ctx.beginPath();
+      ctx.arc(0, 0, R - 24, 0, 6.3);
+      ctx.fill();
+      const v = g.value * easeOutExpo(clamp((stx - 0.1) / 1.1)),
+        str =
+          g.pre +
+          (g.value % 1 ? v.toFixed(1) : Math.round(v).toLocaleString("en-US")) +
+          g.suf;
+      const sz = fitSize(ctx, str, 128, 2 * (R - 40));
+      gText(ctx, str, 0, -6, sz, fg, "center", 900);
+      if (g.label)
+        gText(
+          ctx,
+          g.label,
+          0,
+          R + 78,
+          34,
+          rgba(fg, 0.7 * clamp((stx - 0.5) / 0.4)),
+          "center",
+          800,
+        );
+    } else if (g.kind === "bars") {
+      const n = 5,
+        bw = 72,
+        gap = 30,
+        x0 = -(n * bw + (n - 1) * gap) / 2,
+        base = 150,
+        seed = hashStr(s.text),
+        hs = [];
+      for (let i = 0; i < n; i++)
+        hs.push(70 + (i / (n - 1)) * 190 + rnd(seed + i) * 40);
+      ctx.strokeStyle = rgba(fg, 0.25);
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(x0 - 24, base);
+      ctx.lineTo(-x0 + 24, base);
+      ctx.stroke();
+      const tops = [];
+      for (let i = 0; i < n; i++) {
+        const gr = easeOutCubic(clamp((stx - 0.1 - i * 0.14) / 0.7)),
+          h = hs[i] * gr + Math.sin(ta * 1.6 + i) * 4 * gr,
+          x = x0 + i * (bw + gap);
+        ctx.fillStyle = i === n - 1 ? th.ac : rgba(th.ac, 0.38);
+        rr(ctx, x, base - h, bw, h, 14);
+        ctx.fill();
+        tops.push([x + bw / 2, base - h - 26]);
+      }
+      const lp = clamp((stx - 0.5) / 0.9);
+      if (lp > 0) {
+        ctx.strokeStyle = th.ac2;
+        ctx.lineWidth = 7;
+        ctx.lineJoin = "round";
+        strokePoly(ctx, tops, lp);
+        const last = Math.min(n - 1, Math.floor(lp * (n - 1) + 0.001)),
+          pt = tops[last];
+        ctx.fillStyle = th.ac2;
+        ctx.beginPath();
+        ctx.arc(pt[0], pt[1], 13, 0, 6.3);
+        ctx.fill();
+      }
+      if (g.label)
+        gText(
+          ctx,
+          g.label.toUpperCase(),
+          0,
+          base + 62,
+          32,
+          rgba(fg, 0.7 * clamp((stx - 0.5) / 0.4)),
+          "center",
+          800,
+        );
+    } else if (g.kind === "compare") {
+      const cw = 270,
+        ch = 340,
+        slide = (1 - e) * 220;
+      const card = (x, label, win) => {
+        ctx.save();
+        ctx.translate(x, Math.sin(ta * 1.3 + (win ? 1.6 : 0)) * 6);
+        ctx.fillStyle = win ? th.ac : rgba(fg, 0.09);
+        rr(ctx, -cw / 2, -ch / 2, cw, ch, 36);
+        ctx.fill();
+        if (!win) {
+          ctx.strokeStyle = rgba(fg, 0.25);
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+        const mk = easeOutBack(clamp((stx - 0.5) / 0.4)),
+          mc = win ? (lum(th.ac) > 0.62 ? "#111" : "#fff") : "#ef4444";
+        ctx.save();
+        ctx.translate(0, -ch / 2 + 78);
+        ctx.scale(mk, mk);
+        ctx.strokeStyle = mc;
+        ctx.lineWidth = 14;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        if (win) {
+          ctx.moveTo(-30, 2);
+          ctx.lineTo(-8, 26);
+          ctx.lineTo(34, -26);
+        } else {
+          ctx.moveTo(-26, -26);
+          ctx.lineTo(26, 26);
+          ctx.moveTo(26, -26);
+          ctx.lineTo(-26, 26);
+        }
+        ctx.stroke();
+        ctx.restore();
+        const ws = (label || (win ? "better" : "before")).split(" ");
+        ws.forEach((w, i) => {
+          const sz = fitSize(ctx, w.toUpperCase(), 46, cw - 40, 900);
+          gText(
+            ctx,
+            w.toUpperCase(),
+            0,
+            34 + (i - (ws.length - 1) / 2) * 56,
+            sz,
+            win ? mc : fg,
+            "center",
+            900,
+          );
+        });
+        ctx.restore();
+      };
+      card(-160 - slide, g.a, false);
+      card(160 + slide, g.b, true);
+      const vs = easeOutBack(clamp((stx - 0.3) / 0.4));
+      ctx.save();
+      ctx.scale(vs, vs);
+      ctx.fillStyle = th.ac2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 44, 0, 6.3);
+      ctx.fill();
+      gText(
+        ctx,
+        "VS",
+        0,
+        2,
+        34,
+        lum(th.ac2) > 0.62 ? "#111" : "#fff",
+        "center",
+        900,
+      );
+      ctx.restore();
+    } else if (g.kind === "steps") {
+      const n = g.items.length,
+        rowH = 150,
+        y0 = (-(n - 1) * rowH) / 2,
+        cur = Math.min(
+          n - 1,
+          Math.floor(stx / Math.max(0.5, (s.dur - 0.4) / n)),
+        );
+      const lp = clamp((stx - 0.2) / (0.35 * n));
+      ctx.strokeStyle = rgba(fg, 0.2);
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(-230, y0);
+      ctx.lineTo(-230, y0 + (n - 1) * rowH);
+      ctx.stroke();
+      ctx.strokeStyle = th.ac;
+      ctx.beginPath();
+      ctx.moveTo(-230, y0);
+      ctx.lineTo(-230, y0 + (n - 1) * rowH * lp);
+      ctx.stroke();
+      g.items.forEach((it, i) => {
+        const a = easeOutCubic(clamp((stx - 0.15 - i * 0.3) / 0.5)),
+          on = i === cur;
+        ctx.save();
+        ctx.globalAlpha *= a;
+        if ("filter" in ctx && a < 1)
+          ctx.filter = `blur(${((1 - a) * 10).toFixed(1)}px)`;
+        ctx.translate(0, y0 + i * rowH + (1 - a) * 40);
+        ctx.fillStyle = on ? rgba(th.ac, 0.22) : rgba(fg, 0.07);
+        rr(ctx, -300, -52, 600, 104, 30);
+        ctx.fill();
+        if (on) {
+          ctx.strokeStyle = th.ac;
+          ctx.lineWidth = 4;
+          ctx.stroke();
+        }
+        ctx.fillStyle = on ? th.ac : rgba(fg, 0.35);
+        ctx.beginPath();
+        ctx.arc(-230, 0, 34, 0, 6.3);
+        ctx.fill();
+        gText(
+          ctx,
+          String(i + 1),
+          -230,
+          2,
+          40,
+          lum(th.ac) > 0.62 && on ? "#111" : "#fff",
+          "center",
+          900,
+        );
+        const txt = it.charAt(0).toUpperCase() + it.slice(1),
+          sz = fitSize(ctx, txt, 44, 420, 800);
+        gText(ctx, txt, -172, 2, sz, fg, "left", 800);
+        ctx.restore();
+      });
+    } else {
+      /* flow: one shape that keeps morphing between a circle and a rounded square, with a ring and satellites */
+      const size = 250 * (0.9 + 0.1 * e),
+        m = 0.5 + 0.5 * Math.sin(ta * 1.1),
+        rad = size * (0.5 - 0.32 * m);
+      ctx.save();
+      ctx.rotate(ta * 0.3);
+      const gr = ctx.createLinearGradient(
+        -size / 2,
+        -size / 2,
+        size / 2,
+        size / 2,
+      );
+      gr.addColorStop(0, th.ac);
+      gr.addColorStop(1, th.ac2);
+      ctx.fillStyle = gr;
+      rr(ctx, -size / 2, -size / 2, size, size, rad);
+      ctx.fill();
+      ctx.restore();
+      ctx.save();
+      ctx.rotate(-ta * 0.2);
+      ctx.strokeStyle = rgba(th.ac, 0.45);
+      ctx.lineWidth = 4;
+      ctx.setLineDash([6, 14]);
+      ctx.beginPath();
+      ctx.arc(0, 0, size * 0.82, 0, 6.3);
+      ctx.stroke();
+      ctx.restore();
+      for (let i = 0; i < 3; i++) {
+        const a = ta * 0.8 + (i * 6.2832) / 3;
+        ctx.fillStyle = i % 2 ? th.ac2 : th.ac;
+        ctx.beginPath();
+        ctx.arc(
+          Math.cos(a) * size * 0.82,
+          Math.sin(a) * size * 0.82,
+          13,
+          0,
+          6.3,
+        );
+        ctx.fill();
+      }
+      if (s.motif)
+        drawMotif(ctx, s.motif, 0, 0, 150, stx, ta, {
+          ...th,
+          ac: lum(th.ac) > 0.62 ? "#111" : "#fff",
+        });
+    }
+    ctx.restore();
+  }
+  /** The shape-morph scene change: a disc of accent colour that fills the frame, then shrinks into the graphic. */
+  function drawMorphIn(ctx, p, s, stx, th) {
+    if (stx >= 0.6) return;
+    const cy = TOP_LAYOUT ? H * 0.62 : H * 0.27,
+      k = easeOutCubic(clamp(stx / 0.6)),
+      r = 1150 * (1 - k) + 0;
+    ctx.save();
+    ctx.fillStyle = th.ac;
+    ctx.beginPath();
+    ctx.arc(W / 2, cy, r, 0, 6.3);
+    ctx.fill();
+    ctx.restore();
+  }
   function drawMotif(ctx, name, cx, cy, size, st, t, th) {
     const e = easeOutBack(clamp(st / 0.5)),
       a = clamp(st / 0.25),
@@ -3046,7 +3453,10 @@
     }
     drawOrbit(ctx, p, ta, stx, "back");
     drawParticles(ctx, p, ta, stx);
-    if (s.motif && !th.look && !s.clip)
+    const gfx = fx.graphic === "auto" && !s.clip && graphicOf(s);
+    if (fx.transition === "morph") drawMorphIn(ctx, p, s, stx, th);
+    if (gfx) drawGraphic(ctx, p, s, ta, stx, th);
+    if (s.motif && !th.look && !s.clip && !gfx)
       drawMotif(
         ctx,
         s.motif,

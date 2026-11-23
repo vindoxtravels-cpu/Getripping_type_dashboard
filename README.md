@@ -266,3 +266,7 @@ A rule-based score out of 100, not a trained model. It starts at 100 and loses p
 - `tests/instagram.test.js`: checks the Composio sign-in and Instagram client against a stand-in for Composio. Run `node tests/instagram.test.js`
 
 Research on the reference landing page is on the [`rea-output` branch](../../tree/rea-output/2026-11-18-getripping-landing).
+
+## Motion graphics
+
+Pick **Motion graphics** under "What kind of video?". Each script line gets a Remotion-style graphic built from its own words: a counting number inside a ring (`$10,000`, `50%`), a rising bar chart, a versus comparison, numbered steps, or a morphing shape. Scene changes are a disc of colour that shrinks into the next graphic, captions rise from blurred to sharp, and light and dark alternate. The rules come from the Motion Design skill (`style-rules.md`): subject dead centre, something always moving, fast then slow. The **Motion graphics** switch in the effects panel turns it on for any style, and the AI director can choose it.

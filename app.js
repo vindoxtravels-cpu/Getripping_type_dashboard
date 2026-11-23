@@ -347,6 +347,7 @@
     const ok = fmtThemes();
     if (!ok.some((t) => t.name === sc.style.theme)) sc.style.theme = ok[0].name;
     if (S.format === "humour" && !sc.humour) applyHumour(sc);
+    if (S.format === "motion" && !sc.motion) applyMotion(sc);
   }
   function formatBar(id) {
     return `<div class="formatbar" id="${id}" role="radiogroup" aria-label="Video format">${RV.FORMATS.map((f) => `<button type="button" role="radio" aria-checked="${f.id === S.format}" class="fmt ${f.id === S.format ? "on" : ""}" data-fmt="${f.id}" title="${esc(f.hint)}">${esc(f.name)}</button>`).join("")}</div>`;
@@ -1770,6 +1771,11 @@
     save();
     return true;
   }
+  /** The look for the Motion graphics format: animated numbers, charts and steps built from each line. */
+  function applyMotion(sc) {
+    Object.assign(sc.style.fx, RV.PRESETS["Motion graphics"]);
+    sc.motion = true;
+  }
   /** The look for the Cartoon humour format: bold subtitles over your clips. */
   function applyHumour(sc) {
     Object.assign(sc.style.fx, RV.PRESETS["Cartoon humour"]);
@@ -1789,6 +1795,7 @@
       "layout: center is the default; top puts a small caption at the top with visuals below (explainers, annotated screens); bottom puts bold subtitles over footage or cartoon clips.",
       "mark: how emphasised words are marked: pill (highlight), underline, circle (key term), strike (something wrong or a myth), stamp (proof, warning), tag (label).",
       "annot: reticle, radar and marks add annotation graphics for analysis or investigation topics; none otherwise.",
+      "graphic: auto builds an animated graphic from each line (a counting number with a ring, a rising bar chart, a versus comparison, numbered steps, or a morphing shape), best with layout top and transition morph; none otherwise.",
       "orbit: chips (flags or icons) circling the scene icon, good when countries or tools are listed.",
       "look: a whole-picture style (dither, halftone, riso, pixel, thermal, duotone, xray); none keeps it clean. Avoid it for readable explainers.",
       "transition: ring, zoom, slide, flash, glitch, wipe, spin, blinds, iris, whip, burn, pixels. Use one that fits the energy; whip and pixels suit fast comedy and explainers.",
@@ -1840,6 +1847,11 @@
   }
   function viewProduction() {
     const sc0 = active();
+    if (S.format === "motion" && !sc0.motion) {
+      applyMotion(sc0);
+      invalidate(sc0);
+      save();
+    }
     if (S.format === "humour" && !sc0.humour) {
       /* Cartoon humour: set its look and put your clips behind the lines the first time */
       applyHumour(sc0);
@@ -1913,7 +1925,7 @@
               `<button type="button" class="chip btnchip" data-preset="${n}" ${dis}>${n}</button>`,
           )
           .join("")}</div></div>
-        ${seg("layout", "Caption position")}${seg("mark", "Emphasis")}${seg("annot", "Annotations")}${seg("orbit", "Orbit")}${speedRow()}${seg("look", "Film look")}${seg("caption", "Captions")}${seg("transition", "Transitions")}${seg("camera", "Camera")}${seg("particles", "Particles")}
+        ${seg("layout", "Caption position")}${seg("mark", "Emphasis")}${seg("annot", "Annotations")}${seg("graphic", "Motion graphics")}${seg("orbit", "Orbit")}${speedRow()}${seg("look", "Film look")}${seg("caption", "Captions")}${seg("transition", "Transitions")}${seg("camera", "Camera")}${seg("particles", "Particles")}
         <div class="switches">${RV.SWITCHES.map(([k, l]) => sw(k, l)).join("")}</div>
       </section>
       <section class="panel clipspanel">
