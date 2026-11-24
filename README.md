@@ -256,6 +256,26 @@ In the Studio, "Your video" has a timeline: the sound as a waveform, your captio
 
 Cuts are stored as time ranges on the original video (`footage.cuts`, `footage.trim`), so nothing is re-encoded until you render. The captions keep their original times and are mapped onto the shortened video. Run `node tests/cuts.test.js`.
 
+## Templates
+
+Discover has a Templates gallery under "What kind of video?" (22 of them, filtered by the style you pick and by group: Business, Educate, Story, News, Travel, Hinglish, Hindi, Your video). Each card is a real frame drawn by the video engine. Pressing Use template asks for a few blanks (every blank has an example, so nothing has to be typed), then makes a complete script with its look, graphics, sound and pace set, and opens it in Scripts. The three "Your video" templates ask for a video file and a caption language, add captions, set the reframe and graphics, and open the Studio. The templates live in `templates.js`; `node tests/templates.test.js` checks that every theme, graphic and preset exists, every blank is used, and every script scores 70 or more.
+
+## Caption languages
+
+Auto captions can listen in English, Hindi, Hinglish (Hindi written in English letters), Hindi + English mixed, Kannada, Telugu, Tamil, Malayalam, or another language (it decides). Three pickers: the language, how to write it (in the language, in English letters, or translated to English), and the accuracy. Quick uses the small Whisper model (base, about 80 MB), Accurate uses `whisper-small` (about 250 MB, downloaded once and kept by the browser). Accurate is the default for every language except English, because the small model misreads Hindi and the others: on a clean Hindi test sentence it wrote correct Devanagari where `base` wrote Urdu script and looped.
+
+"English letters" and Hinglish use `indic.js`, a built-in romaniser for Devanagari, Telugu, Kannada, Malayalam and Tamil (`node tests/indic.test.js`). It writes how people type these languages (namaste, kya, hoon), not a scholarly scheme. Translating to English uses Whisper's own translate task. A word the model repeats over and over is cut to one.
+
+Speed: the speech model runs on the computer's processor. The site sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` so the browser lets it use several threads (Chrome and Edge; Safari ignores the header and stays single-threaded).
+
+## Compress a big video
+
+Discover, "Compress a big video". Pick an MP4 or MOV of 1, 2 or 3 GB, choose Smaller, Balanced or Best quality and a picture size (keep, 1080p, 720p), and Studio shows the result size before it starts. It runs on your computer with the browser's own video encoder (WebCodecs, hardware accelerated where there is one): the file is read in pieces, never loaded whole, and in Chrome and Edge the result is written straight to a file you choose, so a multi-GB result is fine. The sound is copied untouched (AAC), and phone videos keep their rotation. On a test 1080p video it ran at about 7 times playing speed. Browsers without a save picker keep the result in memory, so they are limited to about 1.5 GB of result. The bitrate comes from the quality you pick, scaled to the picture size, and never exceeds 90% of what the original had. Needs `mp4box.js` and `mp4-muxer` from jsDelivr. `node tests/compress.test.js` checks the size estimates. Not covered: sources that are not MP4 or MOV, non-AAC sound (the result has none, and Studio warns), and HDR (it comes out as plain 8-bit).
+
+## Join videos
+
+Studio, "Your video", "Join videos": add another video after the first. It plays at the end with its own start and end sliders, and Studio can write captions for it (the same language settings). The pictures and the sound are played one after the other when you render, so nothing is re-encoded and each video stays editable. Cuts and silence removal apply to the first video; split into shorts needs a single video.
+
 ## Graphic sounds
 
 Graphics panel, "Graphic sounds" (Off, Soft, Normal, Bold). Each graphic plays its own sound in the rendered video, from the same composition that draws it: rising ticks for counters, gauges and bars, a coin for money, pops for flags and people, a swish for headlines and callouts. The sounds are synthesised in the browser and mixed into the recording.
@@ -295,6 +315,7 @@ A reference video is turned into a script of its lines, not a summary. For a vid
 - `app.js`: the six screens, dialogs and app logic
 - `video.js`: the video engine (scene planner, animated renderer, effects, recorder, beat synthesizer)
 - `instagram.js`: Composio sign-in (OAuth with PKCE) and the Instagram client
+- `templates.js`: the ready-made templates. `indic.js`: Indian scripts to English letters. `compress.js`: the video compressor
 - `social.js`: publishing to Instagram, LinkedIn, Facebook and X through Composio
 - `worker.js`, `wrangler.jsonc`, `.assetsignore`: the Cloudflare deployment and its Composio proxy
 - `post.js`: the film-look shader (dither, halftone, riso, pixel, thermal, duotone, X-ray)
@@ -311,6 +332,7 @@ A reference video is turned into a script of its lines, not a summary. For a vid
 - `tests/openrouter.test.js`: checks Sign in with OpenRouter and its requests. Run `node tests/openrouter.test.js`
 - `tests/helper.test.js`: checks how a deployed site pairs with the helper. Run `node tests/helper.test.js`
 - `tests/worker.test.mjs`: checks the Worker's sign-in relay. Run `node tests/worker.test.mjs`
+- `tests/templates.test.js`, `tests/indic.test.js`, `tests/compress.test.js`: templates, romanising, compression estimates
 - `tests/cuts.test.js`, `tests/virality.test.js`, `tests/carousel.test.js`, `tests/reference_script.test.js`: cuts and shorts, the score, carousels from captions, reference scripts
 - `tests/instagram.test.js`: checks the Composio sign-in and Instagram client against a stand-in for Composio. Run `node tests/instagram.test.js`
 

@@ -4131,3 +4131,209 @@ html {
   align-items: center;
   flex-wrap: wrap;
 }
+
+.tplgal {
+  margin: 14px 0;
+}
+.tplcats {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 8px 0 12px;
+}
+.tplcats .chip.on {
+  background: var(--violet);
+  color: #fff;
+  border-color: transparent;
+}
+.tplrow {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  padding: 4px 2px 12px;
+  scroll-snap-type: x proximity;
+}
+.tplcard {
+  flex: 0 0 168px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  scroll-snap-align: start;
+}
+.tplcard b {
+  font-size: 14px;
+}
+.tplcard small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.3;
+  min-height: 32px;
+}
+.tplposter {
+  position: relative;
+  aspect-ratio: 9 / 16;
+  border-radius: 16px;
+  overflow: hidden;
+  background: linear-gradient(
+    160deg,
+    rgba(124, 92, 255, 0.25),
+    rgba(236, 72, 153, 0.2)
+  );
+  border: 1px solid var(--line);
+}
+.tplposter img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.tplskel {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 30%,
+    rgba(255, 255, 255, 0.12) 50%,
+    transparent 70%
+  );
+  background-size: 200% 100%;
+  animation: tplshine 1.4s linear infinite;
+}
+@keyframes tplshine {
+  to {
+    background-position: -200% 0;
+  }
+}
+.tplbadge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(10, 10, 20, 0.65);
+  color: #fff;
+  backdrop-filter: blur(6px);
+}
+.tplfields {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0;
+}
+.tplfields label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.tplprev {
+  display: grid;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+}
+.tplprev p {
+  margin: 0;
+}
+.tplprev span {
+  display: inline-block;
+  min-width: 52px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.langpick {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.langpick select {
+  max-width: 200px;
+}
+
+.cpinfo {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0;
+}
+.cpinfo span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.cmpopts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 6px 0 12px;
+}
+.cmpopt {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.cmpopt.on {
+  border-color: var(--violet);
+  background: rgba(124, 92, 255, 0.14);
+}
+.cmpopt em {
+  font-style: normal;
+  color: #34d399;
+  font-size: 12px;
+}
+.cmpopt small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.sharedlg .bar {
+  height: 8px;
+  border-radius: 6px;
+  background: rgba(127, 127, 160, 0.2);
+  overflow: hidden;
+  margin: 10px 0 6px;
+}
+.sharedlg .bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--violet), #ec4899);
+  transition: width 0.3s;
+}
+.joinbox {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.joinrow {
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--line);
+}
+.joinrow .jh {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.joinrow .jh img {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.joinrow .jh div {
+  flex: 1;
+  display: grid;
+}
+.joinrow input[type="range"] {
+  flex: 1;
+  accent-color: var(--violet);
+}

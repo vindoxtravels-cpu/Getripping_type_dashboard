@@ -1556,26 +1556,225 @@
     el.addEventListener("pointerup", end);
     el.addEventListener("pointercancel", end);
   }
+  /* ---------- compress a big video (1, 2 or 3 GB) with the computer's own encoder ---------- */
+  const cpd = document.createElement("dialog");
+  cpd.id = "cmpDlg";
+  cpd.className = "sharedlg";
+  document.body.appendChild(cpd);
+  cpd.addEventListener("close", () => {
+    if (CP && CP.abort && CP.state === "running") CP.abort.abort();
+  });
+  let CP = null;
+  const gb = (n) =>
+    n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : Math.round(n / 1e6) + " MB";
+  function openCompress() {
+    CP = { state: "pick", preset: "balanced", size: "original" };
+    drawCompress();
+    cpd.showModal();
+  }
+  function drawCompress() {
+    if (!CP) return;
+    const head = `<div class="ph"><h3>Compress a big video</h3><button type="button" class="x" id="cpX" aria-label="Close">${svg("x", 15)}</button></div>`;
+    let body = "";
+    if (!Compress.supported())
+      body = `<p class="warn">This browser cannot compress video. Use Chrome or Edge on a computer.</p>`;
+    else if (CP.state === "pick" || CP.state === "error")
+      body = `<p class="muted small">Shrinks a 1, 2 or 3 GB video to a fraction of the size at a quality you choose. It runs on your computer with its own video encoder, so nothing is uploaded and the file is never loaded into memory all at once. MP4 and MOV files, H.264 or H.265 pictures with AAC sound.</p>
+      ${CP.err ? `<p class="small bad">${esc(CP.err)}</p>` : ""}
+      <div class="row end"><button type="button" class="btn ghost" id="cpCancel">Close</button><label class="btn primary filebtn">${svg("download", 15)} Choose a video<input type="file" id="cpFile" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" hidden></label></div>`;
+    else if (CP.state === "ready") {
+      const i = CP.opened.info,
+        plans = Object.keys(Compress.PRESETS).map((k) => [
+          k,
+          Compress.planFor(i, k, CP.size),
+        ]);
+      body = `<div class="cpinfo"><b>${esc(i.name)}</b><span>${i.width}×${i.height} · ${mmss(i.duration)} · ${gb(i.size)} · ${(i.bitrate / 1e6).toFixed(1)} Mbps · ${esc(i.codec.split(".")[0])}</span></div>
+      <div class="lab">Quality</div>
+      <div class="cmpopts">${plans.map(([k, p]) => `<button type="button" class="cmpopt ${k === CP.preset ? "on" : ""}" data-pre="${k}"><b>${Compress.PRESETS[k].name}</b><span>about ${gb(p.bytes)}</span><em>${Math.round(p.saved * 100)}% smaller</em><small>${Compress.PRESETS[k].note}</small></button>`).join("")}</div>
+      <div class="fxrow"><span>Picture size</span><div class="seg" id="cpSize">${[
+        ["original", `Keep ${i.width}×${i.height}`],
+        ["1080", "1080p"],
+        ["720", "720p"],
+      ]
+        .map(
+          ([k, l]) =>
+            `<button type="button" data-sz="${k}" class="${k === CP.size ? "on" : ""}">${l}</button>`,
+        )
+        .join("")}</div></div>
+      ${i.audio && !i.audio.aac ? `<p class="warn small">The sound in this file is ${esc(i.audio.codec)}, not AAC, so the compressed video will have no sound.</p>` : ""}
+      ${i.rotation ? `<p class="muted small">This is a phone video recorded sideways; it keeps its rotation.</p>` : ""}
+      <p class="muted small">${window.showSaveFilePicker ? "You choose where to save it when you press Compress." : "This browser keeps the result in memory, so it works for results under about 1.5 GB."} Keep this tab open while it works.</p>
+      <div class="row end"><button type="button" class="btn ghost" id="cpCancel">Close</button><button type="button" class="btn primary" id="cpGo">Compress</button></div>`;
+    } else if (CP.state === "running")
+      body = `<p class="muted small">Compressing ${esc(CP.opened.info.name)}. Keep this tab open.</p><div class="bar"><i id="cmpBar" style="width:0%"></i></div><p class="small" id="cmpTxt">Starting…</p><div class="row end"><button type="button" class="btn ghost" id="cpStop">Stop</button></div>`;
+    else if (CP.state === "done") {
+      const r = CP.result,
+        size = r.bytes || CP.savedSize || 0,
+        was = CP.opened.info.size;
+      body = `<div class="state ok">${svg("check", 16)}<div><b>${gb(was)} → ${gb(size)} (${Math.max(0, Math.round((1 - size / was) * 100))}% smaller)</b><span>${r.saved ? "Saved to the file you chose." : "Ready to download."} Took ${Math.round(r.seconds)} s.</span></div></div>
+      <div class="row end">${r.blob ? `<a class="btn primary" id="cpDl" download="${esc(CP.opened.info.name.replace(/\.[^.]+$/, ""))}-compressed.mp4" href="${CP.url}">${svg("download", 15)} Download</a>` : ""}<button type="button" class="btn ${r.blob ? "" : "primary"}" id="cpStudio">Edit it in the Studio</button><button type="button" class="btn ghost" id="cpAgain">Compress another</button></div><p class="small bad" id="cpMsg"></p>`;
+    }
+    cpd.innerHTML = head + body;
+    $("#cpX").onclick = () => cpd.close();
+    const cc = $("#cpCancel");
+    if (cc) cc.onclick = () => cpd.close();
+    const f = $("#cpFile");
+    if (f)
+      f.onchange = async (e) => {
+        const file = e.target.files[0];
+        e.target.value = "";
+        if (!file) return;
+        CP.err = "";
+        $("#cpFile").closest("label").classList.add("busy");
+        try {
+          CP.opened = await Compress.open(file);
+          CP.state = "ready";
+        } catch (err) {
+          CP.state = "error";
+          CP.err = err.message;
+        }
+        drawCompress();
+      };
+    $$("#cmpDlg [data-pre]").forEach(
+      (b) => (b.onclick = () => ((CP.preset = b.dataset.pre), drawCompress())),
+    );
+    $$("#cmpDlg [data-sz]").forEach(
+      (b) => (b.onclick = () => ((CP.size = b.dataset.sz), drawCompress())),
+    );
+    const go = $("#cpGo");
+    if (go)
+      go.onclick = async () => {
+        const i = CP.opened.info,
+          plan = Compress.planFor(i, CP.preset, CP.size);
+        let handle = null;
+        if (window.showSaveFilePicker) {
+          try {
+            handle = await window.showSaveFilePicker({
+              suggestedName: i.name.replace(/\.[^.]+$/, "") + "-compressed.mp4",
+              types: [
+                { description: "MP4 video", accept: { "video/mp4": [".mp4"] } },
+              ],
+            });
+          } catch (err) {
+            if (err && err.name === "AbortError") return;
+            handle = null;
+          }
+        }
+        CP.state = "running";
+        CP.abort = new AbortController();
+        drawCompress();
+        try {
+          const r = await Compress.run(CP.opened, plan, {
+            handle,
+            signal: CP.abort.signal,
+            onProgress: (p, st) => {
+              const bar = $("#cmpBar"),
+                tx = $("#cmpTxt");
+              if (bar) bar.style.width = Math.round(p * 100) + "%";
+              if (tx) {
+                const el = st.done / Math.max(1, st.fps) || 0,
+                  left = p > 0.02 ? (el / p) * (1 - p) : 0;
+                tx.textContent = `${Math.round(p * 100)}% · ${st.fps.toFixed(0)} frames a second (${(st.fps / i.fps).toFixed(1)}× faster than playing)${left ? " · about " + (left > 90 ? Math.round(left / 60) + " min" : Math.round(left) + " s") + " left" : ""}`;
+              }
+            },
+          });
+          CP.result = r;
+          CP.handle = handle;
+          if (r.blob) CP.url = URL.createObjectURL(r.blob);
+          if (handle) {
+            try {
+              CP.savedSize = (await handle.getFile()).size;
+            } catch (e2) {
+              CP.savedSize = 0;
+            }
+          }
+          CP.state = "done";
+        } catch (err) {
+          CP.state = err.cancelled ? "ready" : "error";
+          CP.err = err.cancelled ? "" : err.message;
+        }
+        if (cpd.open) drawCompress();
+      };
+    const st = $("#cpStop");
+    if (st) st.onclick = () => CP.abort.abort();
+    const ag = $("#cpAgain");
+    if (ag)
+      ag.onclick = () => (
+        (CP = { state: "pick", preset: CP.preset, size: CP.size }),
+        drawCompress()
+      );
+    const sd = $("#cpStudio");
+    if (sd)
+      sd.onclick = async () => {
+        const size = CP.result.bytes || CP.savedSize || 0;
+        if (size > 1.2e9) {
+          $("#cpMsg").textContent =
+            "This is too big to keep inside the Studio. Compress to a smaller size or split it into parts first.";
+          return;
+        }
+        try {
+          const file = CP.handle
+              ? await CP.handle.getFile()
+              : new File(
+                  [CP.result.blob],
+                  CP.opened.info.name.replace(/\.[^.]+$/, "") +
+                    "-compressed.mp4",
+                  { type: "video/mp4" },
+                ),
+            sc = await startVideoProject(file);
+          cpd.close();
+          S.activeId = sc.id;
+          save();
+          go(2);
+        } catch (err) {
+          $("#cpMsg").textContent = err.message;
+        }
+      };
+  }
+
   /* ---------- Discover: edit a real video (upload, folder, link or GitHub) ---------- */
   let vidStatus = "",
     vidBad = false,
     vidList = null,
     vidLinkOpen = false,
-    vidLang = "en";
+    vidLang = "en",
+    vidOut = "native",
+    vidQ = "";
   const fmtBytes = (n) =>
     n >= 1e6
       ? (n / 1e6).toFixed(1) + " MB"
       : Math.max(1, Math.round(n / 1e3)) + " KB";
-  const langSel = (id, dis) =>
-    `<select id="${id}" ${dis || ""} title="Language spoken in the video">${[
-      ["en", "English"],
-      ["multi", "Other languages"],
+  const capLangId = (v) =>
+    v === "multi" || v === "en" ? v : Captions.langOf(v).id;
+  /** Language, how to write it and how accurate: three small pickers. Read back with capOptsOf(id). */
+  const langSel = (id, dis) => {
+    const L = Captions.langOf(vidLang),
+      opt = (v, l, cur) =>
+        `<option value="${v}" ${v === cur ? "selected" : ""}>${l}</option>`;
+    return `<span class="langpick"><select id="${id}" ${dis || ""} title="Language spoken in the video">${Captions.LANGS.map((l) => opt(l.id, l.name, L.id)).join("")}</select>
+    <select id="${id}Out" ${dis || ""} title="How the captions are written">${[
+      ["native", "Write in the language"],
+      ["latin", "Write in English letters"],
+      ["english", "Translate to English"],
     ]
-      .map(
-        ([v, l]) =>
-          `<option value="${v}" ${v === vidLang ? "selected" : ""}>${l}</option>`,
-      )
-      .join("")}</select>`;
+      .map(([v, l]) => opt(v, l, vidOut))
+      .join("")}</select>
+    <select id="${id}Q" ${dis || ""} title="Quick is smaller and faster. Accurate is slower and reads regional languages much better.">${[
+      ["", "Best for the language"],
+      ["fast", "Quick"],
+      ["accurate", "Accurate"],
+    ]
+      .map(([v, l]) => opt(v, l, vidQ))
+      .join("")}</select></span>`;
+  };
+  const capOptsOf = (id) => {
+    const g = (s) => ($(s) ? $(s).value : "");
+    return {
+      lang: g("#" + id) || vidLang,
+      out: g("#" + id + "Out") || vidOut,
+      quality: g("#" + id + "Q"),
+    };
+  };
   function pickHtml() {
     return vidList
       ? vidList
@@ -1595,6 +1794,7 @@
       <label class="btn primary filebtn">${svg("download", 15)} Upload video<input type="file" id="vidFile" accept="video/*" hidden></label>
       <label class="btn filebtn">${svg("layers", 15)} Upload folder<input type="file" id="vidFolder" webkitdirectory multiple hidden></label>
       <button type="button" class="btn" id="vidLinkBtn">${svg("link", 15)} From a link or GitHub</button>
+      <button type="button" class="btn" id="vidCompress">${svg("layers", 15)} Compress a big video</button>
       <span class="vidlang">${langSel("vidLang")}</span>
     </div>
     <form class="vidlink" id="vidLinkForm" ${vidLinkOpen ? "" : "hidden"}><input id="vidLink" placeholder="A GitHub repo or file, a Dropbox or Google Drive share link, or a direct video link" autocomplete="off"><button class="btn primary sm" type="submit">Get video</button></form>
@@ -1621,10 +1821,13 @@
     const back = () => {
       if (onStage("feed")) viewFeed();
     };
-    const lang = () =>
-      ($("#vidLang") || $("#vpLang") || { value: vidLang }).value;
+    const lang = () => capOptsOf($("#vidLang") ? "vidLang" : "vpLang");
+    $("#vidCompress").onclick = openCompress;
     async function addVideoFlow(file) {
-      vidLang = lang();
+      const co = lang();
+      vidLang = co.lang;
+      vidOut = co.out;
+      vidQ = co.quality;
       say("Adding your video…");
       let sc = null;
       try {
@@ -1632,7 +1835,7 @@
         vidList = null;
         say("Video added. Writing auto captions…");
         try {
-          await makeCaptions(sc, vidLang, (t) => say(t));
+          await makeCaptions(sc, co, (t) => say(t));
           say(
             `Ready: ${sc.captions.length} caption lines. Open it in the Studio, or direct it with Claude first.`,
           );
@@ -1746,10 +1949,13 @@
       .catch(() => {});
     $("#vpCaps").onclick = async (e) => {
       const btn = e.currentTarget;
-      vidLang = $("#vpLang").value;
+      const co = capOptsOf("vpLang");
+      vidLang = co.lang;
+      vidOut = co.out;
+      vidQ = co.quality;
       busy(btn, true, "Working…");
       try {
-        await makeCaptions(sc, vidLang, (t) => say(t));
+        await makeCaptions(sc, co, (t) => say(t));
         say(`Ready: ${sc.captions.length} caption lines.`);
       } catch (err) {
         say(err.message, true);
@@ -1775,6 +1981,208 @@
       vidStatus = "";
       back();
     };
+  }
+  /* ---------- templates: finished scripts with a look, graphics and sound, ready to fill in ---------- */
+  let tplCat = "All";
+  const TPL_POSTERS = new Map(); // template id -> small picture
+  /** The script a template makes: the filled-in lines, the look, the graphics and the sound. */
+  function tplScript(tpl, typed) {
+    const sc = scriptFrom(
+      Templates.blocksOf(tpl, typed),
+      Templates.titleOf(tpl, typed),
+      "Template: " + tpl.name,
+    );
+    if (themeByName(tpl.theme)) sc.style.theme = tpl.theme;
+    sc.style.pace = tpl.pace || "Balanced";
+    if (tpl.preset && RV.PRESETS[tpl.preset])
+      Object.assign(sc.style.fx, RV.PRESETS[tpl.preset]);
+    if (tpl.preset === "Motion graphics") sc.motion = true;
+    setGfx(
+      sc.style.fx,
+      Array.isArray(tpl.gfx)
+        ? tpl.gfx
+        : tpl.gfx === null
+          ? RV.GFX.map((g) => g[0])
+          : [],
+    );
+    sc.style.fx.gfxsfx = 0.6;
+    if (tpl.mood && tpl.mood !== "off") sc.style.fx.mood = tpl.mood;
+    return sc;
+  }
+  /** A picture of the template: one real frame, drawn by the same renderer that makes the video. */
+  async function tplPoster(tpl) {
+    if (TPL_POSTERS.has(tpl.id)) return TPL_POSTERS.get(tpl.id);
+    let url = "";
+    try {
+      const sc = tplScript(tpl),
+        p = planFor(sc),
+        s = p.scenes[Math.min(2, p.scenes.length - 1)],
+        big = document.createElement("canvas");
+      big.width = RV.W;
+      big.height = RV.H;
+      RV.draw(big.getContext("2d"), p, s.start + Math.min(1.2, s.dur * 0.75));
+      const sm = document.createElement("canvas");
+      sm.width = 216;
+      sm.height = 384;
+      sm.getContext("2d").drawImage(big, 0, 0, 216, 384);
+      url = sm.toDataURL("image/jpeg", 0.84);
+    } catch (e) {
+      url = "";
+    }
+    TPL_POSTERS.set(tpl.id, url);
+    return url;
+  }
+  const tplShown = () =>
+    Templates.LIST.filter(
+      (t) =>
+        (S.format === "all" || t.fits.includes(S.format)) &&
+        (tplCat === "All" || t.cat === tplCat),
+    );
+  function tplGalleryHtml() {
+    const list = tplShown();
+    return `<section class="panel tplgal" id="tplGal"><div class="ph"><h3>${svg("layers", 17)} Templates <small class="muted">${list.length} ready to use</small></h3><span class="muted small">Pick one, fill in the blanks, and the script, look, graphics and sound are done.</span></div>
+    <div class="tplcats" role="tablist">${Templates.CATS.map((c) => `<button type="button" role="tab" class="chip btnchip ${c === tplCat ? "on" : ""}" data-tcat="${esc(c)}" aria-selected="${c === tplCat}">${esc(c)}</button>`).join("")}</div>
+    <div class="tplrow">${list.length ? list.map((t) => `<article class="tplcard"><div class="tplposter" data-poster="${t.id}">${TPL_POSTERS.get(t.id) ? `<img alt="" src="${TPL_POSTERS.get(t.id)}">` : '<span class="tplskel"></span>'}<span class="tplbadge">${esc(t.lang)}</span></div><b>${esc(t.name)}</b><small>${esc(t.blurb)}</small><button type="button" class="btn sm primary" data-use="${t.id}">Use template</button></article>`).join("") : '<p class="muted">No templates in this group for the chosen style. Pick All styles.</p>'}</div></section>`;
+  }
+  function bindTemplates() {
+    $$("#tplGal [data-tcat]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          tplCat = b.dataset.tcat;
+          viewFeed();
+        }),
+    );
+    $$("#tplGal [data-use]").forEach(
+      (b) => (b.onclick = () => openTemplate(Templates.byId(b.dataset.use))),
+    );
+    /* the pictures are drawn one at a time so the page stays responsive */
+    (async () => {
+      for (const t of tplShown()) {
+        if (TPL_POSTERS.has(t.id)) continue;
+        const u = await tplPoster(t),
+          box = $(`#tplGal [data-poster="${t.id}"]`);
+        if (!box) return;
+        if (u)
+          box.querySelector(".tplskel") &&
+            box
+              .querySelector(".tplskel")
+              .replaceWith(
+                Object.assign(document.createElement("img"), {
+                  src: u,
+                  alt: "",
+                }),
+              );
+        await sleep(20);
+      }
+    })();
+  }
+  const tpd = document.createElement("dialog");
+  tpd.id = "tplDlg";
+  tpd.className = "sharedlg";
+  document.body.appendChild(tpd);
+  tpd.addEventListener("click", (e) => {
+    if (e.target === tpd) tpd.close();
+  });
+  function openTemplate(tpl) {
+    if (!tpl) return;
+    const typed = {};
+    const fieldsHtml = tpl.fields
+      .map(
+        (f) =>
+          `<label>${esc(f.label)}<input data-k="${f.k}" type="text" autocomplete="off" placeholder="${esc(f.def)}" value="${esc(f.def)}"></label>`,
+      )
+      .join("");
+    tpd.innerHTML = `<div class="ph"><h3>${esc(tpl.name)}</h3><button type="button" class="x" id="tpX" aria-label="Close">${svg("x", 15)}</button></div>
+      <p class="muted">${esc(tpl.blurb)}${tpl.kind === "video" ? "" : ". Replace the examples with your own words."}</p>
+      ${tpl.kind === "video" ? `<p class="small">Choose your video. Studio writes captions from its speech in the language you pick, sets this look, and opens it in the Studio.</p><div class="row">${langSel("tplLang")}</div><p class="small muted" id="tplMsg"></p><div class="row end"><button type="button" class="btn ghost" id="tpCancel">Cancel</button><label class="btn primary filebtn">${svg("download", 15)} Choose video<input type="file" id="tpFile" accept="video/*" hidden></label></div>` : `<div class="tplfields">${fieldsHtml}</div><div class="tplprev" id="tplPrev"></div><div class="row end"><button type="button" class="btn ghost" id="tpCancel">Cancel</button><button type="button" class="btn primary" id="tpGo">${svg("sparkles", 15)} Create script</button></div>`}`;
+    tpd.showModal();
+    $("#tpX").onclick = $("#tpCancel").onclick = () => tpd.close();
+    if (tpl.kind === "video") {
+      const msg = (t, bad) => {
+        const m = $("#tplMsg");
+        if (m) {
+          m.textContent = t;
+          m.className = "small " + (bad ? "bad" : "muted");
+        }
+      };
+      $("#tpFile").onchange = async (e) => {
+        const f = e.target.files[0];
+        e.target.value = "";
+        if (!f) return;
+        const co = capOptsOf("tplLang");
+        vidLang = co.lang;
+        vidOut = co.out;
+        vidQ = co.quality;
+        try {
+          msg("Adding your video…");
+          const sc = await startVideoProject(f);
+          useVideoLook(sc, tpl);
+          try {
+            await makeCaptions(sc, co, (t) => msg(t));
+          } catch (err) {
+            toast(err.message + " You can add captions again in the Studio.");
+          }
+          tpd.close();
+          S.activeId = sc.id;
+          save();
+          go(2);
+        } catch (err) {
+          msg(err.message, true);
+        }
+      };
+      return;
+    }
+    const prev = () => {
+      $$("#tplDlg [data-k]").forEach((i) => (typed[i.dataset.k] = i.value));
+      $("#tplPrev").innerHTML = Templates.blocksOf(tpl, typed)
+        .map(
+          (b) =>
+            `<p class="${b.type}"><span>${b.type === "hook" ? "Hook" : b.type === "comment" ? "Ending" : "Line"}</span>${esc(b.text)}</p>`,
+        )
+        .join("");
+    };
+    $$("#tplDlg [data-k]").forEach((i) => (i.oninput = prev));
+    prev();
+    $("#tpGo").onclick = () => {
+      prev();
+      const sc = tplScript(tpl, typed);
+      if (S.format !== "all" && !tpl.fits.includes(S.format))
+        S.format = tpl.fits[0];
+      const learned = false;
+      fitFormat(sc);
+      addScript(sc);
+      tpd.close();
+      toast(`${tpl.name} is ready. Edit any line, then make the video.`);
+      go(1);
+    };
+  }
+  /** The look of a "your own video" template, on top of the plain video project. */
+  function useVideoLook(sc, tpl) {
+    const v = tpl.video || {};
+    if (themeByName(tpl.theme)) sc.style.theme = tpl.theme;
+    if (tpl.preset && RV.PRESETS[tpl.preset])
+      Object.assign(sc.style.fx, RV.PRESETS[tpl.preset]);
+    sc.footage.reframe = v.reframe || "mixed";
+    sc.footage.shape = v.shape || "square";
+    Object.assign(sc.style.fx, {
+      outline: true,
+      layout: v.layout || "bottom",
+      labels: false,
+      progress: false,
+      particles: "none",
+      gfxsfx: v.graphics === false ? 0 : 0.6,
+    });
+    setGfx(
+      sc.style.fx,
+      v.graphics === false
+        ? []
+        : Array.isArray(tpl.gfx)
+          ? tpl.gfx
+          : RV.GFX.map((g) => g[0]),
+    );
+    if (tpl.mood && tpl.mood !== "off") sc.style.fx.mood = tpl.mood;
+    sc.capPosSet = true;
+    save();
   }
   function viewFeed() {
     const reels = allReels(),
@@ -1802,6 +2210,7 @@
   ${videoCardHtml()}
   <form class="importbar panel" id="importBar"><span class="ic">${svg("link", 18)}</span><input id="importUrl" placeholder="Paste an Instagram reel link to turn it into a script…" autocomplete="off"><button class="btn primary" type="submit">Import</button></form>
   <div class="fmtrow"><span class="lab">What kind of video?</span>${formatBar("fmtBar")}</div>
+  ${tplGalleryHtml()}
   <div class="toolbar"><span class="chip">${esc(S.niche)}</span><span class="chip hot">${svg("flame", 14)} Winning in your niche</span><span class="spacer"></span>
     <span class="chip">${svg("heart", 14)} Saved ${S.saved.length}</span></div>
   <div class="feed">
@@ -1891,6 +2300,7 @@
         }),
     );
     bindFormat("fmtBar");
+    bindTemplates();
     $("#kbOpen").onclick = openKb;
     $("#kbQuick").onclick = openKb;
     $("#revoice").onclick = () => openImport(sel && sel.url ? sel.url : "");
@@ -2444,6 +2854,10 @@
   }
   /** Cut a long video into shorts: each part ends where a caption line ends, near the length you asked for. */
   function splitIntoShorts(sc, target) {
+    if (sc.footage.more && sc.footage.more.length)
+      throw new Error(
+        "Split the long video into shorts first, then add more videos to each short.",
+      );
     const f = sc.footage,
       m = ClipStore.loaded().find((c) => c.id === f.id);
     if (!m)
@@ -2515,6 +2929,27 @@
       acc += y - x;
     }
     return keep.length ? keep[keep.length - 1][1] : 0;
+  }
+  function joinHtml(sc, dis) {
+    const f = sc.footage,
+      more = f.more || [],
+      f0 = footageFor(sc),
+      rows = more
+        .map((c, i) => {
+          const m = ClipStore.loaded().find((x) => x.id === c.id),
+            dur = m ? m.duration : 0,
+            lo = c.trim && c.trim.a ? c.trim.a : 0,
+            hi = c.trim && c.trim.b ? c.trim.b : dur;
+          return `<div class="joinrow"><div class="jh"><img alt="" src="${esc((m && m.thumb) || "")}"><div><b>${esc(m ? m.name : "Video")}</b><small>${mmss(Math.max(0, hi - lo))} of ${mmss(dur)}</small></div><button type="button" class="linkbtn danger" data-jrm="${i}" ${dis}>Remove</button></div>
+          <div class="fxrow"><span>Start</span><input type="range" data-jin="${i}" min="0" max="${dur.toFixed(1)}" step="0.1" value="${lo.toFixed(1)}" ${dis}><b>${mmss(lo)}</b></div>
+          <div class="fxrow"><span>End</span><input type="range" data-jout="${i}" min="0" max="${dur.toFixed(1)}" step="0.1" value="${hi.toFixed(1)}" ${dis}><b>${mmss(hi)}</b></div></div>`;
+        })
+        .join("");
+    return `<div class="joinbox"><div class="lab">Join videos</div>
+      <p class="muted small">Add another video after this one. It plays at the end and has its own start and end.${more.length && f0 ? ` The whole video is ${mmss(f0.duration)}.` : ""}</p>${rows}
+      <div class="row tlbtns"><label class="btn sm filebtn">${svg("plus", 14)} Add a video at the end<input type="file" id="moreFile" accept="video/*" hidden ${dis}></label>
+      <label class="switch"><input type="checkbox" id="moreCaps" ${sc.captions ? "checked" : ""} ${dis}><span class="knob"></span><span>Write captions for it</span></label></div>
+      <p class="small" id="joinMsg"></p></div>`;
   }
   function videoTimelineHtml(sc, dis) {
     const f = sc.footage,
@@ -2610,71 +3045,126 @@
   }
   const keepLen = (k) => k.reduce((s, x) => s + (x[1] - x[0]), 0);
   /** The output second that a moment of the original video lands on. */
-  function mapOut(keep, t) {
+  function mapOut(keep, t, clip) {
+    clip = clip || 0;
     let acc = 0;
-    for (const [x, y] of keep) {
-      if (t < x) return acc;
+    for (const k of keep) {
+      const x = k[0],
+        y = k[1],
+        j = k[2] || 0;
+      if (j < clip) {
+        acc += y - x;
+        continue;
+      }
+      if (j > clip || t < x) return acc;
       if (t <= y) return acc + (t - x);
       acc += y - x;
     }
     return acc;
   }
+  /** Does a caption line fall inside a part of its video that is kept? */
+  const lineKept = (keep, c) =>
+    !keep ||
+    keep.some(
+      (k) =>
+        (k[2] || 0) === (c.clip || 0) &&
+        Math.min(k[1], c.end) - Math.max(k[0], c.start) >=
+          Math.min(0.1, (c.end - c.start) / 2),
+    );
   const footageFor = (sc) => {
     const f = sc.footage;
     if (!f) return null;
     const m = ClipStore.loaded().find((c) => c.id === f.id),
       url = ClipStore.urlOf(f.id);
-    return m && url
-      ? {
-          url,
-          duration:
-            f.trim || (f.cuts && f.cuts.length)
-              ? keepLen(keepOfF(f, m.duration))
-              : m.duration,
-          keep:
-            f.trim || (f.cuts && f.cuts.length) ? keepOfF(f, m.duration) : null,
-          sound: f.sound !== false,
-          opacity: f.opacity || 80,
-          opacitySet: !!f.opacitySet,
-          gpos: f.gpos || "auto",
-          gsize: f.gsize || 1,
-          reframe: f.reframe || "full",
-          shape: f.shape || "square",
-          zoom: f.zoom || 1,
-          fx: f.fx == null ? 0.5 : f.fx,
-          fy: f.fy == null ? 0.4 : f.fy,
-          scrim: f.scrim == null ? 20 : f.scrim,
-          name: m.name,
-        }
+    if (!m || !url) return null;
+    /* videos added after this one: each needs to be loaded too */
+    const more = (f.more || []).map((c) => ({
+      c,
+      m: ClipStore.loaded().find((x) => x.id === c.id),
+      url: ClipStore.urlOf(c.id),
+    }));
+    if (more.some((x) => !x.m || !x.url)) return null;
+    const cut = f.trim || (f.cuts && f.cuts.length) || more.length;
+    const keep = cut
+      ? keepOfF(f, m.duration)
+          .map((k) => [k[0], k[1], 0])
+          .concat(
+            more.flatMap((x, i) =>
+              keepOfF(x.c, x.m.duration).map((k) => [k[0], k[1], i + 1]),
+            ),
+          )
       : null;
+    return {
+      url,
+      duration: keep ? keepLen(keep) : m.duration,
+      keep,
+      clips: more.length
+        ? [{ url, duration: m.duration }].concat(
+            more.map((x) => ({ url: x.url, duration: x.m.duration })),
+          )
+        : null,
+      sound: f.sound !== false,
+      opacity: f.opacity || 80,
+      opacitySet: !!f.opacitySet,
+      gpos: f.gpos || "auto",
+      gsize: f.gsize || 1,
+      reframe: f.reframe || "full",
+      shape: f.shape || "square",
+      zoom: f.zoom || 1,
+      fx: f.fx == null ? 0.5 : f.fx,
+      fy: f.fy == null ? 0.4 : f.fy,
+      scrim: f.scrim == null ? 20 : f.scrim,
+      name: m.name,
+    };
   };
   const planFor = (sc) => {
     const vo = VO.get(sc.id),
       foot = footageFor(sc),
-      caps =
+      paired =
         foot &&
         !vo &&
         sc.captions &&
-        sc.captions.length === sc.blocks.filter((b) => b.text.trim()).length
-          ? Captions.timings(
-              foot.keep
-                ? sc.captions.map((c) =>
-                    Object.assign({}, c, {
-                      start: mapOut(foot.keep, c.start),
-                      end: mapOut(foot.keep, c.end),
-                    }),
-                  )
-                : sc.captions,
-              foot.duration,
-            )
-          : null;
-    return RV.plan(sc, {
+        sc.captions.length === sc.blocks.filter((b) => b.text.trim()).length;
+    let scp = sc,
+      lines = null,
+      pick = null;
+    if (paired) {
+      pick = sc.captions
+        .map((c, i) => (lineKept(foot.keep, c) ? i : -1))
+        .filter((i) => i >= 0);
+      if (!pick.length) pick = sc.captions.map((c, i) => i);
+      if (pick.length !== sc.captions.length) {
+        /* lines in cut or trimmed-away parts are left out of the video, and the first line left becomes the hook */
+        const idx = sc.blocks
+            .map((b, i) => (b.text.trim() ? i : -1))
+            .filter((i) => i >= 0),
+          keepB = new Set(pick.map((i) => idx[i]));
+        scp = Object.assign({}, sc, {
+          blocks: sc.blocks
+            .filter((b, i) => keepB.has(i))
+            .map((b, i) =>
+              i === 0 ? Object.assign({}, b, { type: "hook" }) : b,
+            ),
+        });
+      }
+      lines = pick.map((i) => {
+        const c = sc.captions[i];
+        return foot.keep
+          ? Object.assign({}, c, {
+              start: mapOut(foot.keep, c.start, c.clip),
+              end: mapOut(foot.keep, c.end, c.clip),
+            })
+          : c;
+      });
+    }
+    const caps = lines ? Captions.timings(lines, foot.duration) : null;
+    return RV.plan(scp, {
       clips: foot ? null : clipPlanFor(sc),
       footage: foot,
       timings: caps,
       energies:
-        caps && sc.captions.every((c) => c.energy != null)
-          ? sc.captions.map((c) => c.energy)
+        caps && lines.every((c) => c.energy != null)
+          ? lines.map((c) => c.energy)
           : null,
       noOutro: !!caps,
       handle: handle(),
@@ -2795,10 +3285,14 @@
   }
   /** Write the captions of a script from the speech in its own video. */
   async function makeCaptions(sc, lang, say) {
+    const opts = typeof lang === "object" ? lang : { lang };
     if (!sc.footage) throw new Error("Add a video first.");
     const blob = await ClipStore.blob(sc.footage.id);
     if (!blob) throw new Error("Your video file is missing. Add it again.");
-    const lines = await Captions.transcribe(blob, { lang, onStatus: say });
+    const lines = await Captions.transcribe(
+      blob,
+      Object.assign({}, opts, { onStatus: say }),
+    );
     sc.blocks = lines.map((l, i) => ({
       type: i === 0 ? "hook" : "body",
       text: l.text,
@@ -2864,6 +3358,19 @@
       )
     )
       ClipStore.remove(sc.footage.id).catch(() => {});
+    if (sc.footage)
+      (sc.footage.more || []).forEach((c) => {
+        if (
+          !S.scripts.some(
+            (x) =>
+              x.id !== id &&
+              x.footage &&
+              (x.footage.id === c.id ||
+                (x.footage.more || []).some((y) => y.id === c.id)),
+          )
+        )
+          ClipStore.remove(c.id).catch(() => {});
+      });
     dropVoice(id);
     S.scripts = S.scripts.filter((x) => x.id !== id);
     if (S.vidProj === id) S.vidProj = null;
@@ -2875,11 +3382,23 @@
   function viewProduction() {
     stopPreviews(); // every redraw used to leave the old preview running: they piled up, fought over the video and made everything lag
     const sc0 = active();
-    if (sc0.footage && !ClipStore.urlOf(sc0.footage.id))
+    if (
+      sc0.footage &&
+      (!ClipStore.urlOf(sc0.footage.id) ||
+        (sc0.footage.more || []).some((c) => !ClipStore.urlOf(c.id)))
+    )
       ClipStore.list()
-        .then(() => ClipStore.ensure([sc0.footage.id]))
+        .then(() =>
+          ClipStore.ensure(
+            [sc0.footage.id].concat((sc0.footage.more || []).map((c) => c.id)),
+          ),
+        )
         .then(() => {
-          if (ClipStore.urlOf(sc0.footage.id) && onStage("production"))
+          if (
+            ClipStore.urlOf(sc0.footage.id) &&
+            (sc0.footage.more || []).every((c) => ClipStore.urlOf(c.id)) &&
+            onStage("production")
+          )
             viewProduction();
         })
         .catch(() => {});
@@ -3066,9 +3585,10 @@
         <div class="fxrow"><span>Dim the video</span><div class="seg" id="footDim">${[0, 20, 35, 50].map((n) => `<button type="button" data-dim="${n}" class="${(sc.footage.scrim == null ? 20 : sc.footage.scrim) === n ? "on" : ""}" ${dis}>${n}%</button>`).join("")}</div></div>
         <div class="switches"><label class="switch"><input type="checkbox" id="footSound" ${sc.footage.sound !== false ? "checked" : ""} ${dis}><span class="knob"></span><span>Keep the video's own sound</span></label></div>
         ${videoTimelineHtml(sc, dis)}
+        ${joinHtml(sc, dis)}
         <div class="capbox"><div class="lab">Auto captions</div>
           <p class="muted small">${sc.captions ? `${sc.captions.length} caption lines from your video's speech. Change the words in Scripts; they stay timed to the speech.` : "Write the captions from the speech in your video. It runs in this browser, so the sound is never uploaded. The first time it downloads a small speech model."}</p>
-          <div class="row"><select id="capLang" ${dis}><option value="en">English</option><option value="multi">Other languages</option></select><button type="button" class="btn sm primary" id="capGo" ${dis}>${svg("mic", 14)} ${sc.captions ? "Generate again" : "Generate auto captions"}</button></div>
+          <div class="row">${langSel("capLang", dis)}<button type="button" class="btn sm primary" id="capGo" ${dis}>${svg("mic", 14)} ${sc.captions ? "Generate again" : "Generate auto captions"}</button></div>
           <p class="small" id="capNote"></p>
           <div class="fxrow"><span>Caption position</span><div class="seg" id="capPos">${[
             ["top", "Top"],
@@ -3251,7 +3771,11 @@
         const note = $("#capNote");
         busy(cg, true, "Working…");
         try {
-          await makeCaptions(sc, $("#capLang").value, (t) => {
+          const co = capOptsOf("capLang");
+          vidLang = co.lang;
+          vidOut = co.out;
+          vidQ = co.quality;
+          await makeCaptions(sc, co, (t) => {
             if (note) note.textContent = t;
           });
           toast("Auto captions ready · " + sc.captions.length + " lines");
@@ -3442,6 +3966,113 @@
           msg(err.message, true);
         }
       };
+    }
+    if (sc.footage && $("#moreFile")) {
+      const jmsg = (t, bad) => {
+        const el = $("#joinMsg");
+        if (el) {
+          el.textContent = t;
+          el.className = "small " + (bad ? "bad" : "okline");
+        }
+      };
+      $("#moreFile").onchange = async (e) => {
+        const file = e.target.files[0];
+        e.target.value = "";
+        if (!file) return;
+        try {
+          jmsg("Adding the video…");
+          const m = await ClipStore.add(file, { footage: true });
+          await ClipStore.ensure([m.id]);
+          sc.footage.more = (sc.footage.more || []).concat([{ id: m.id }]);
+          const j = sc.footage.more.length;
+          if ($("#moreCaps").checked && sc.captions) {
+            try {
+              const blob = await ClipStore.blob(m.id),
+                lines = await Captions.transcribe(blob, {
+                  lang: vidLang,
+                  out: vidOut,
+                  quality: vidQ,
+                  onStatus: (t) => jmsg(t),
+                });
+              lines.forEach((l) => {
+                sc.captions.push({
+                  start: l.start,
+                  end: l.end,
+                  energy: l.energy,
+                  clip: j,
+                });
+                sc.blocks.push({ type: "body", text: l.text });
+              });
+            } catch (err) {
+              toast("Added, but no captions: " + err.message);
+            }
+          }
+          invalidate(sc);
+          save();
+          viewProduction();
+        } catch (err) {
+          jmsg(err.message, true);
+        }
+      };
+      const setTrim = (i) => {
+        const lo = +$(`[data-jin="${i}"]`).value,
+          hi = +$(`[data-jout="${i}"]`).value,
+          m = ClipStore.loaded().find((x) => x.id === sc.footage.more[i].id),
+          dur = m ? m.duration : hi;
+        if (hi - lo < 1) {
+          jmsg("Keep at least one second.", true);
+          return;
+        }
+        change(() => {
+          sc.footage.more[i].trim =
+            lo <= 0.05 && hi >= dur - 0.05 ? null : { a: lo, b: hi };
+        });
+      };
+      $$("#view [data-jin]").forEach(
+        (r) => (r.onchange = () => setTrim(+r.dataset.jin)),
+      );
+      $$("#view [data-jout]").forEach(
+        (r) => (r.onchange = () => setTrim(+r.dataset.jout)),
+      );
+      $$("#view [data-jrm]").forEach(
+        (b) =>
+          (b.onclick = () => {
+            const i = +b.dataset.jrm,
+              gone = sc.footage.more[i];
+            change(() => {
+              if (sc.captions) {
+                const idx = sc.blocks
+                  .map((x, k) => (x.text.trim() ? k : -1))
+                  .filter((k) => k >= 0);
+                if (idx.length === sc.captions.length) {
+                  const drop = new Set(
+                    sc.captions.map((c, k) =>
+                      (c.clip || 0) === i + 1 ? idx[k] : -1,
+                    ),
+                  );
+                  sc.blocks = sc.blocks.filter((x, k) => !drop.has(k));
+                  sc.captions = sc.captions.filter(
+                    (c) => (c.clip || 0) !== i + 1,
+                  );
+                  sc.captions.forEach((c) => {
+                    if ((c.clip || 0) > i + 1) c.clip--;
+                  });
+                }
+              }
+              sc.footage.more.splice(i, 1);
+              if (!sc.footage.more.length) delete sc.footage.more;
+              if (
+                !S.scripts.some(
+                  (x) =>
+                    x.footage &&
+                    (x.footage.id === gone.id ||
+                      (x.footage.more || []).some((c) => c.id === gone.id)),
+                )
+              )
+                ClipStore.remove(gone.id).catch(() => {});
+            });
+          }),
+      );
     }
     const fs = $("#footSound");
     if (fs)

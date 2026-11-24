@@ -11,6 +11,36 @@
     en: ["Xenova/whisper-tiny.en", "English"],
     multi: ["Xenova/whisper-base", "Hindi, Kannada, Tamil, Telugu and others"],
   };
+  /* Spoken languages. "whisper" is the name Whisper expects; null lets it listen and decide. */
+  const LANGS = [
+    { id: "en", name: "English", whisper: null },
+    { id: "hi", name: "Hindi · हिन्दी", whisper: "hindi" },
+    {
+      id: "hinglish",
+      name: "Hinglish · Hindi in English letters",
+      whisper: "hindi",
+      latin: true,
+    },
+    { id: "hien", name: "Hindi + English mixed", whisper: null },
+    { id: "kn", name: "Kannada · ಕನ್ನಡ", whisper: "kannada" },
+    { id: "te", name: "Telugu · తెలుగు", whisper: "telugu" },
+    { id: "ta", name: "Tamil · தமிழ்", whisper: "tamil" },
+    { id: "ml", name: "Malayalam · മലയാളം", whisper: "malayalam" },
+    {
+      id: "multi",
+      name: "Another language (it listens and decides)",
+      whisper: null,
+    },
+  ];
+  const langOf = (id) =>
+    LANGS.find((l) => l.id === (id === "other" ? "multi" : id)) || LANGS[0];
+  /** The Whisper model for a language and an accuracy. Quick is small and fast; Accurate reads Indian languages well. */
+  function modelFor(lang, quality) {
+    const q = quality || (lang === "en" ? "fast" : "accurate");
+    if (lang === "en")
+      return q === "fast" ? "Xenova/whisper-tiny.en" : "Xenova/whisper-base.en";
+    return q === "fast" ? "Xenova/whisper-base" : "Xenova/whisper-small";
+  }
   const MAX_WORDS = 7;
   class CaptionError extends Error {
     constructor(m, info) {
@@ -25,11 +55,23 @@
   async function getLib() {
     if (lib) return lib;
     try {
-      lib = await import(/* webpackIgnore: true */ LIB);
-    } catch (e) {
-      throw new CaptionError(
-        "Could not load the speech model library. Check your connection and try again.",
+      /* with several threads the speech engine starts workers from this file, and a browser only starts a worker from this
+         site's own origin, so a copy of the library is served from this site (vendor/). If that fails, the CDN copy runs on one thread. */
+      lib = await import(
+        /* webpackIgnore: true */ new URL(
+          "vendor/transformers.min.js",
+          document.baseURI,
+        ).href
       );
+    } catch (e1) {
+      try {
+        lib = await import(/* webpackIgnore: true */ LIB);
+        lib.env.backends.onnx.wasm.numThreads = 1;
+      } catch (e) {
+        throw new CaptionError(
+          "Could not load the speech model library. Check your connection and try again.",
+        );
+      }
     }
     /* on the deployed site the model files come through this site's own server (Hugging Face does not answer it directly) */
     if (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
@@ -43,21 +85,34 @@
     const T = await getLib();
     const files = {};
     let best = 0;
-    pipes[kind] = T.pipeline("automatic-speech-recognition", MODELS[kind][0], {
-      progress_callback: (p) => {
-        if (!onStatus) return;
-        if (p.status === "progress" && p.file) {
-          files[p.file] = p;
-          const all = Object.values(files),
-            loaded = all.reduce((a, f) => a + (f.loaded || 0), 0),
-            total = all.reduce((a, f) => a + (f.total || 0), 0);
-          best = Math.max(best, total ? loaded / total : 0);
-          onStatus(
-            "Downloading the speech model… " + Math.round(best * 100) + "%",
-          );
-        } else if (p.status === "ready") onStatus("Listening to your video…");
+    pipes[kind] = T.pipeline(
+      "automatic-speech-recognition",
+      MODELS[kind] ? MODELS[kind][0] : kind,
+      {
+        progress_callback: (p) => {
+          if (!onStatus) return;
+          if (p.status === "progress" && p.file) {
+            files[p.file] = p;
+            const all = Object.values(files),
+              loaded = all.reduce((a, f) => a + (f.loaded || 0), 0),
+              total = all.reduce((a, f) => a + (f.total || 0), 0);
+            best = Math.max(best, total ? loaded / total : 0);
+            onStatus(
+              "Downloading the speech model… " + Math.round(best * 100) + "%",
+            );
+          } else if (p.status === "ready") onStatus("Listening to your video…");
+        },
       },
-    }).catch((e) => {
+    ).catch(async (e) => {
+      /* if starting threads is what failed, run on one thread rather than not at all */
+      if (
+        /worker|thread|SharedArrayBuffer/i.test(String(e && e.message)) &&
+        lib.env.backends.onnx.wasm.numThreads !== 1
+      ) {
+        lib.env.backends.onnx.wasm.numThreads = 1;
+        delete pipes[kind];
+        return getPipe(kind, onStatus);
+      }
       delete pipes[kind];
       throw new CaptionError(
         "Could not load the speech model (" +
@@ -95,6 +150,9 @@
     src.start();
     return (await off.startRendering()).getChannelData(0);
   }
+  /** One word said over and over is the model getting stuck, not speech: keep it once. */
+  const deLoop = (t) =>
+    String(t || "").replace(/(^|\s)(\S+)(?:\s+\2){3,}(?=\s|$)/g, "$1$2");
   const noise = (t) => /^[\[(<*♪].*[\])>*♪]$/.test(t.trim()) || !t.trim();
   /** Whisper's phrases cut into caption lines of a few words, each with its share of the time. */
   function toLines(chunks, total) {
@@ -145,7 +203,10 @@
       throw new CaptionError(
         "This video is silent, so there is nothing to caption.",
       );
-    const asr = await getPipe(opt.lang === "multi" ? "multi" : "en", status);
+    const L = langOf(opt.lang),
+      model = modelFor(L.id, opt.quality),
+      english = /\.en$/.test(model);
+    const asr = await getPipe(model, status);
     status("Listening to your video…");
     let res;
     try {
@@ -154,7 +215,11 @@
         stride_length_s: 5,
         return_timestamps: true,
       };
-      if (opt.lang === "multi") args.task = "transcribe"; // an English-only model takes no task
+      args.no_repeat_ngram_size = 5; // stops the loop where the model repeats one word until the end
+      if (!english) {
+        args.task = opt.out === "english" ? "translate" : "transcribe"; // an English-only model takes no task
+        if (L.whisper) args.language = L.whisper;
+      }
       res = await asr(audio, args);
     } catch (e) {
       throw new CaptionError(
@@ -163,7 +228,19 @@
           ").",
       );
     }
-    const lines = toLines(res.chunks || [], audio.length / 16000);
+    /* Hinglish, or "English letters" for any Indian language: the same words written the way people type them */
+    const latin =
+      !english &&
+      opt.out !== "english" &&
+      (L.latin || opt.out === "latin") &&
+      window.Indic;
+    const chunks = (res.chunks || []).map((k) =>
+      latin ? Object.assign({}, k, { text: window.Indic.romanise(k.text) }) : k,
+    );
+    const lines = toLines(
+      chunks.map((k) => Object.assign({}, k, { text: deLoop(k.text) })),
+      audio.length / 16000,
+    );
     /* loudness of each line, ranked 0 to 1 against the others: used to pick bold or calm graphics */
     const rms = lines.map((l) => {
       const a = Math.floor(l.start * 16000),
@@ -203,7 +280,11 @@
     });
   }
   window.Captions = {
+    deLoop,
     MODELS,
+    LANGS,
+    langOf,
+    modelFor,
     CaptionError,
     transcribe,
     toLines,

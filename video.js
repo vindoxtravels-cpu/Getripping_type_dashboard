@@ -836,8 +836,11 @@
         if (i === 0 && n > 3 && gfx) m = "graphics";
         else if (s.type === "outro") m = "full";
         else if (prev === "graphics") m = x < 0.7 ? "card" : "full";
-        else if (x < 0.2 && gfx) m = "graphics";
+        else if (x < 0.2 && gfx && n > 3) m = "graphics";
         else m = x < 0.65 ? "card" : "full";
+        /* a scene with nothing to show, or a very short video, never hides the picture */
+        if (m === "graphics" && (n <= 3 || !s.text || !s.text.trim()))
+          m = "card";
       }
       prev = m;
       return m;
@@ -5847,23 +5850,24 @@
   const lerp = (a, b, k) => a + (b - a) * k;
   /** Draw the footage for time t. The picture glides between full screen, card and hidden at each scene change. */
   /** Where in the original video the output second t falls, when parts of it are cut out: keep = [[from, to], ...]. */
-  function srcAt(keep, t) {
+  function srcSeg(keep, t) {
     let acc = 0;
-    for (const [a, b] of keep) {
-      if (t < acc + (b - a)) return a + (t - acc);
-      acc += b - a;
+    for (const k of keep) {
+      if (t < acc + (k[1] - k[0])) return [k[0] + (t - acc), k[2] || 0];
+      acc += k[1] - k[0];
     }
     const last = keep[keep.length - 1];
-    return last ? Math.max(last[0], last[1] - 0.05) : 0;
+    return last ? [Math.max(last[0], last[1] - 0.05), last[2] || 0] : [0, 0];
   }
   const keepLen = (keep) => keep.reduce((a, k) => a + (k[1] - k[0]), 0);
   function drawFootage(ctx, p, t, fx, s, st) {
     const f = p.footage,
-      e = footEl(f),
+      seg = f.keep && f.keep.length ? srcSeg(f.keep, t) : null,
+      cur = seg && f.clips && f.clips[seg[1]] ? f.clips[seg[1]] : f, // videos joined end to end each have their own player
+      e = footEl(cur),
       v = e.v,
-      dur = v.duration && isFinite(v.duration) ? v.duration : f.duration || 1,
-      want =
-        f.keep && f.keep.length ? srcAt(f.keep, t) : (t + (f.start || 0)) % dur,
+      dur = v.duration && isFinite(v.duration) ? v.duration : cur.duration || 1,
+      want = seg ? seg[0] : (t + (f.start || 0)) % dur,
       mode = (s && s.footMode) || "full",
       prevM =
         s && s.index > 0 ? p.scenes[s.index - 1].footMode || "full" : mode;
@@ -5875,7 +5879,22 @@
     if (v.paused || v.ended) v.play().catch(() => {});
     /* stay in step with the clock without jumping: a little faster or slower for small drift, a seek only for big drift */
     let drift = want - v.currentTime;
-    if (dur > 2 && drift < -dur / 2) drift += dur; // the clock wrapped round the end
+    if (!f.keep && dur > 2 && drift < -dur / 2) drift += dur; // the clock wrapped round the end
+    /* the next joined video gets ready a moment early, so there is no black frame when it takes over */
+    if (seg && f.clips && f.clips.length > 1) {
+      const nx = srcSeg(f.keep, t + 1.5);
+      if (nx[1] !== seg[1] && f.clips[nx[1]]) {
+        const e2 = footEl(f.clips[nx[1]]);
+        e2.on = false;
+        if (!e2.v.seeking && Math.abs(e2.v.currentTime - nx[0]) > 0.3) {
+          try {
+            e2.v.currentTime = nx[0];
+          } catch (x) {
+            /* not seekable yet */
+          }
+        }
+      }
+    }
     if (Math.abs(drift) > (f.keep ? 0.35 : 1.5) || v.ended) {
       if (!e.seekAt || performance.now() - e.seekAt > 800) {
         e.seekAt = performance.now();
@@ -5984,36 +6003,50 @@
     });
     FOOT.clear();
   }
-  /** The footage's own sound as an AudioBuffer (null when it has none the browser can read). */
+  /** The footage's own sound, one AudioBuffer for each video (null where a video has no sound the browser can read). */
   async function footAudioBuffer(ac, p) {
-    try {
-      const bytes = await (await fetch(p.footage.url)).arrayBuffer();
-      return await ac.decodeAudioData(bytes);
-    } catch (x) {
-      return null;
+    const list =
+        p.footage.clips && p.footage.clips.length
+          ? p.footage.clips
+          : [p.footage],
+      out = [];
+    for (const c of list) {
+      try {
+        out.push(
+          await ac.decodeAudioData(await (await fetch(c.url)).arrayBuffer()),
+        );
+      } catch (x) {
+        out.push(null);
+      }
     }
+    return out.some(Boolean) ? out : null;
   }
   /** Play it into the recording from the audio clock (the same moment the picture starts), looping if the video is short. */
-  function footAudioStart(ac, dest, p, buf, duck) {
-    const src = ac.createBufferSource(),
-      g = ac.createGain();
-    src.buffer = buf;
-    src.loop = true;
+  function footAudioStart(ac, dest, p, bufs, duck) {
+    const g = ac.createGain();
     g.gain.value = duck ? 0.3 : 0.8;
-    src.connect(g);
     g.connect(dest);
     if (p.footage.keep && p.footage.keep.length) {
-      /* cut video: play each kept part one after the other */
+      /* cut or joined videos: play each kept part one after the other */
       let at = 0;
-      p.footage.keep.forEach(([a, b]) => {
-        const s2 = ac.createBufferSource();
-        s2.buffer = buf;
-        s2.connect(g);
-        s2.start(ac.currentTime + at, a, Math.max(0.05, b - a));
+      p.footage.keep.forEach(([a, b, j]) => {
+        const buf = bufs[j || 0];
+        if (buf) {
+          const s2 = ac.createBufferSource();
+          s2.buffer = buf;
+          s2.connect(g);
+          s2.start(ac.currentTime + at, a, Math.max(0.05, b - a));
+        }
         at += b - a;
       });
-      return src;
+      return null;
     }
+    const src = ac.createBufferSource(),
+      buf = bufs[0];
+    if (!buf) return null;
+    src.buffer = buf;
+    src.loop = true;
+    src.connect(g);
     src.start(0, (p.footage.start || 0) % Math.max(0.1, buf.duration));
     return src;
   }
@@ -6987,16 +7020,14 @@
         out.push({ t: t0, kind: "swish", g: g(0.05) });
         out.push({ t: t0 + 0.18, kind: "pop", f: 310 * v, g: g(0.2) });
       }
-      (comp.smalls || [])
-        .slice(0, 2)
-        .forEach((x, k) =>
-          out.push({
-            t: t0 + 0.4 + k * 0.2,
-            kind: "pop",
-            f: (600 + k * 160) * v,
-            g: g(0.09),
-          }),
-        );
+      (comp.smalls || []).slice(0, 2).forEach((x, k) =>
+        out.push({
+          t: t0 + 0.4 + k * 0.2,
+          kind: "pop",
+          f: (600 + k * 160) * v,
+          g: g(0.09),
+        }),
+      );
     });
     return out.filter((c) => c.t < p.duration);
   }
@@ -7491,12 +7522,14 @@
       });
     rec.start(200);
     if (p.footage) {
-      const fe = footEl(p.footage);
+      const k0 = p.footage.keep && p.footage.keep[0],
+        fe = footEl(
+          k0 && p.footage.clips && p.footage.clips[k0[2] || 0]
+            ? p.footage.clips[k0[2] || 0]
+            : p.footage,
+        );
       try {
-        fe.v.currentTime =
-          p.footage.keep && p.footage.keep.length
-            ? p.footage.keep[0][0]
-            : p.footage.start || 0;
+        fe.v.currentTime = k0 ? k0[0] : p.footage.start || 0;
       } catch (x) {
         /* not seekable yet */
       }
