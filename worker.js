@@ -240,9 +240,114 @@ async function hfRelay(req, url) {
   return new Response(up.body, { status: 200, headers: h });
 }
 
+/* A finished video needs a public link before Instagram, LinkedIn or Facebook will fetch it. POST /api/media stores it
+ * in the MEDIA bucket (when one is bound) for a few days and answers with its link; GET /m/<id> serves it back. */
+const MEDIA_MAX = 60 * 1024 * 1024,
+  MEDIA_DAYS = 7;
+const mediaCors = (req) => {
+  const o = req.headers.get("origin") || "";
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o)
+    ? {
+        "access-control-allow-origin": o,
+        "access-control-allow-methods": "POST, OPTIONS",
+        "access-control-allow-headers": "content-type",
+        vary: "origin",
+      }
+    : {};
+};
+async function mediaUpload(req, url, env) {
+  const cors = mediaCors(req);
+  if (req.method === "OPTIONS")
+    return new Response(null, { status: 204, headers: cors });
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  const origin = req.headers.get("origin");
+  if (origin !== url.origin && !cors["access-control-allow-origin"])
+    return json({ error: "Forbidden" }, 403);
+  if (!env.MEDIA)
+    return json(
+      {
+        error:
+          "Video hosting is not set up on this site yet (it needs a MEDIA storage bucket).",
+      },
+      501,
+    );
+  const type = (req.headers.get("content-type") || "").split(";")[0];
+  if (!/^video\/(mp4|webm|quicktime)$/.test(type))
+    return json({ error: "Only video files can be uploaded." }, 415);
+  const len = +req.headers.get("content-length") || 0;
+  if (!len || len > MEDIA_MAX)
+    return json({ error: "The video is larger than 60 MB." }, 413);
+  const id =
+    crypto.randomUUID().replace(/-/g, "") +
+    (type === "video/webm" ? ".webm" : ".mp4");
+  await env.MEDIA.put(id, req.body, {
+    httpMetadata: { contentType: type },
+    customMetadata: { exp: String(Date.now() + MEDIA_DAYS * 864e5) },
+  });
+  return new Response(
+    JSON.stringify({ url: url.origin + "/m/" + id, days: MEDIA_DAYS }),
+    {
+      headers: Object.assign(
+        { "content-type": "application/json", "cache-control": "no-store" },
+        cors,
+      ),
+    },
+  );
+}
+async function mediaGet(req, url, env) {
+  if (!env.MEDIA) return json({ error: "Not found" }, 404);
+  const id = url.pathname.slice(3);
+  if (!/^[a-f0-9]{32}\.(mp4|webm)$/.test(id))
+    return json({ error: "Not found" }, 404);
+  const head = await env.MEDIA.head(id);
+  if (!head) return json({ error: "Not found" }, 404);
+  if (+(head.customMetadata && head.customMetadata.exp) < Date.now()) {
+    await env.MEDIA.delete(id);
+    return json({ error: "This link has expired." }, 410);
+  }
+  const obj = await env.MEDIA.get(id, { range: req.headers });
+  const h = new Headers({
+    "content-type": head.httpMetadata.contentType || "video/mp4",
+    "accept-ranges": "bytes",
+    "cache-control": "public, max-age=3600",
+    "x-content-type-options": "nosniff",
+  });
+  if (obj.range && obj.range.offset != null) {
+    const end =
+      (obj.range.length != null
+        ? obj.range.offset + obj.range.length
+        : head.size) - 1;
+    h.set("content-range", `bytes ${obj.range.offset}-${end}/${head.size}`);
+    h.set("content-length", String(end - obj.range.offset + 1));
+    return new Response(req.method === "HEAD" ? null : obj.body, {
+      status: 206,
+      headers: h,
+    });
+  }
+  h.set("content-length", String(head.size));
+  return new Response(req.method === "HEAD" ? null : obj.body, {
+    status: 200,
+    headers: h,
+  });
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if (url.pathname === "/api/media") {
+      try {
+        return await mediaUpload(req, url, env);
+      } catch (e) {
+        return json({ error: "Could not store the video." }, 502);
+      }
+    }
+    if (url.pathname.startsWith("/m/")) {
+      try {
+        return await mediaGet(req, url, env);
+      } catch (e) {
+        return json({ error: "Could not read the video." }, 502);
+      }
+    }
     if (url.pathname.startsWith("/api/hf/")) {
       try {
         return await hfRelay(req, url);

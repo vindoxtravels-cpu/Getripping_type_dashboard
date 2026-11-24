@@ -40,6 +40,8 @@
     claude: null,
     orKey: "",
     orModel: "",
+    codex: null,
+    codexReady: false,
   };
   const OR_KEY = "rs_or_key",
     OR_PENDING = "rs_or_pending",
@@ -136,7 +138,17 @@
     if (!s.available) {
       state.claude = null;
       state.ready = false;
+      state.codex = null;
+      state.codexReady = false;
       return status();
+    }
+    try {
+      const cx = await Helper.call("/api/codex/status");
+      state.codex = cx;
+      state.codexReady = !!(cx.installed && cx.loggedIn);
+    } catch (e) {
+      state.codex = null;
+      state.codexReady = false;
     }
     try {
       const c = await Helper.call("/api/claude/status");
@@ -160,6 +172,7 @@
       reachable: !!(h && h.reachable),
       paired: !!(h && h.paired),
       claude: state.claude,
+      codex: state.codex,
       hasKey: !!state.key,
       orConnected: !!state.orKey,
       orModel: state.orModel,
@@ -170,17 +183,21 @@
   const configured = () =>
     state.mode === "signin"
       ? state.ready
-      : state.mode === "openrouter"
-        ? !!state.orKey
-        : !!state.key;
+      : state.mode === "codex"
+        ? state.codexReady
+        : state.mode === "openrouter"
+          ? !!state.orKey
+          : !!state.key;
   const label = () =>
-    state.mode === "openrouter"
-      ? "OpenRouter · " + (state.orModel || "pick a model").split("/").pop()
-      : state.mode === "signin"
-        ? state.claude && state.claude.email
-          ? "Signed in · " + state.alias
-          : "Signed in with Claude"
-        : state.model;
+    state.mode === "codex"
+      ? "Codex"
+      : state.mode === "openrouter"
+        ? "OpenRouter · " + (state.orModel || "pick a model").split("/").pop()
+        : state.mode === "signin"
+          ? state.claude && state.claude.email
+            ? "Signed in · " + state.alias
+            : "Signed in with Claude"
+          : state.model;
 
   /* ---------- one request ---------- */
   async function viaHelper(system, user) {
@@ -189,6 +206,18 @@
         await Helper.call("/api/claude/ask", {
           method: "POST",
           body: { system, user, model: state.alias },
+        })
+      ).text;
+    } catch (e) {
+      throw new AIError(e.message, { offline: e.offline, status: e.status });
+    }
+  }
+  async function viaCodex(system, user) {
+    try {
+      return (
+        await Helper.call("/api/codex/ask", {
+          method: "POST",
+          body: { system, user },
         })
       ).text;
     } catch (e) {
@@ -416,6 +445,12 @@
         if (!state.ready)
           throw new AIError("Sign in with Claude first.", { nokey: true });
       }
+    } else if (state.mode === "codex") {
+      if (!state.codexReady) {
+        await refresh();
+        if (!state.codexReady)
+          throw new AIError("Sign in with Codex first.", { nokey: true });
+      }
     } else if (state.mode === "openrouter") {
       if (!state.orKey)
         throw new AIError("Sign in with OpenRouter first.", { nokey: true });
@@ -424,9 +459,11 @@
     const text =
       state.mode === "signin"
         ? await viaHelper(system, user)
-        : state.mode === "openrouter"
-          ? await viaOpenRouter(system, user, max)
-          : await viaKey(system, user, max);
+        : state.mode === "codex"
+          ? await viaCodex(system, user)
+          : state.mode === "openrouter"
+            ? await viaOpenRouter(system, user, max)
+            : await viaKey(system, user, max);
     return json ? extractJson(text) : text;
   }
 
@@ -441,7 +478,11 @@
     } else if (state.mode === "openrouter") {
       if (!state.orKey)
         throw new AIError("Sign in with OpenRouter first.", { nokey: true });
-    } else if (!state.key)
+    } else if (state.mode === "codex")
+      throw new AIError(
+        "Codex can't look at pictures. Choose Claude or OpenRouter (a model marked 👁) for this.",
+      );
+    else if (!state.key)
       throw new AIError("Connect Claude first.", { nokey: true });
     let text;
     if (state.mode === "signin") {
@@ -523,6 +564,41 @@
     state.orKey = j.key;
     try {
       localStorage.setItem(OR_KEY, j.key);
+    } catch (e) {
+      /* storage blocked */
+    }
+    state.mode = "openrouter";
+    persist();
+    return true;
+  }
+  /** Use an OpenRouter API key you made yourself (openrouter.ai/keys): checked with OpenRouter, then kept in this browser. */
+  async function orSetKey(key) {
+    key = String(key || "").trim();
+    if (!/^sk-or-[A-Za-z0-9_\-]{10,}$/.test(key))
+      throw new AIError(
+        "That doesn't look like an OpenRouter key. It starts with sk-or-.",
+      );
+    let res;
+    try {
+      res = await fetch(OR_BASE + "/api/v1/key", {
+        headers: { authorization: "Bearer " + key },
+      });
+    } catch (e) {
+      throw new AIError("Could not reach OpenRouter to check the key.");
+    }
+    if (res.status === 401 || res.status === 403)
+      throw new AIError(
+        "OpenRouter rejected that key. Check that you copied all of it and that it is not revoked.",
+      );
+    if (!res.ok)
+      throw new AIError(
+        "OpenRouter could not check the key (HTTP " +
+          res.status +
+          "). Try again.",
+      );
+    state.orKey = key;
+    try {
+      localStorage.setItem(OR_KEY, key);
     } catch (e) {
       /* storage blocked */
     }
@@ -846,7 +922,7 @@ Return {"scenes":[{"motif":"...","emphasis":["..."],"clip":"","start":0,"why":".
   }
 
   /** Write a new script that follows the structure of a reel that performed well. */
-  async function fromReference({ reference, topic, niche }) {
+  async function fromReference({ reference, topic, niche, humour }) {
     const r = reference,
       stats = ["views", "likes", "comments", "shares", "saves"]
         .filter((k) => r[k])
@@ -859,7 +935,7 @@ Return {"scenes":[{"motif":"...","emphasis":["..."],"clip":"","start":0,"why":".
       user: `A reel did well${niche ? ' in the niche "' + niche + '"' : ""}. Study its structure (how the hook works, the pacing, how it ends) and write a NEW script on ${topic ? 'the topic "' + topic + '"' : "a closely related new topic"} that uses the same structure with completely original wording. Do not reuse its sentences.
 REFERENCE CAPTION: ${String(r.caption || r.title || "").slice(0, 3000)}
 REFERENCE RESULTS: ${stats || "unknown"}${r.why && r.why.length ? "\nWHY IT WORKED: " + r.why.join("; ") : ""}
-Rules: ONE-line hook under 12 words; 4 to 7 body lines of one idea each (under 20 words); a final comment call-to-action. Plain text, no emojis.
+${humour ? "This is COMEDY. Write the jokes themselves, not a summary: a setup hook, body lines that escalate beat by beat, and a punchline as the last body line. Every line is something that is said or shown as a subtitle. Never describe the action in the third person.\n" : ""}Rules: ONE-line hook under 12 words; 4 to 7 body lines of one idea each (under 20 words); a final comment call-to-action. Plain text, no emojis.
 Return {"title":"...","hook":"...","body":["..."],"comment":"...","rationale":"one sentence on what structure you reused"}.`,
     });
     if (!j.hook) throw new AIError("Claude did not return a hook. Try again.");
@@ -882,6 +958,7 @@ Return {"title":"...","hook":"...","body":["..."],"comment":"...","rationale":"o
     themes,
     fx,
     niche,
+    humour,
   }) {
     const times = frames
       .map((f, i) => `${i + 1}) ${Number(f.t).toFixed(1)}s`)
@@ -905,7 +982,7 @@ ${segs ? "SPEECH (auto-transcribed, may contain small errors):\n" + segs.slice(0
 
 Do this:
 1. "breakdown": one entry per frame, in order: "t" (its time in seconds), "visual" (what is shown, in one short sentence) and "text" (any on-screen text, copied exactly, or "").
-2. Write the script a creator would use to make this video: ONE hook line, body lines (one idea each, under 20 words) and ONE final comment call-to-action. If the on-screen text or the speech spells out the script, follow it. Otherwise infer it from the visuals.
+2. ${humour ? "This is a COMEDY / HUMOUR video. Write its script as the jokes themselves, NOT a summary of what happens. Every line is something a viewer would hear or read on screen at that moment: the dialogue, the narration, the subtitles, the caption gag. Keep the comic structure beat by beat: the hook is the setup line, each body line is the next beat (the escalation, the misdirection, the callback), and the LAST body line is the punchline. Keep the voice, timing and attitude of the original; keep lines short (under 14 words); never describe the action in the third person (no 'a man walks in and...'). If a beat is purely visual, write the short on-screen line a creator would add for it. Add a final comment call-to-action only if the original has one." : "Write the script a creator would use to make this video: ONE hook line, body lines (one idea each, under 20 words) and ONE final comment call-to-action. The lines are what the viewer hears or reads, in the speaker's voice, never a description or summary of the video (do not write 'the video shows' or 'this reel is about'). If the on-screen text or the speech spells out the script, follow it. Otherwise infer it from the visuals."}
 3. ${rewrite ? "Use completely original wording: same idea, structure and pacing, but do not copy any sentence from the video." : "Stay faithful to the wording on screen and in the speech."}
 4. "style": the look that best matches this video. theme must be one of: ${themes.join(" | ")}. pace is Calm, Balanced or Punchy. effects must use only these values: ${JSON.stringify(fx)}.
 Return {"title":"...","hook":"...","body":["..."],"comment":"...","breakdown":[{"t":0,"visual":"...","text":"..."}],"style":{"theme":"...","pace":"...","fx":{"caption":"...","transition":"...","camera":"...","particles":"..."}},"notes":"one sentence on what the video is about"}`,
@@ -953,10 +1030,14 @@ Return {"title":"...","hook":"...","body":["..."],"comment":"...","breakdown":[{
     hosted: HOSTED,
     mode: () => state.mode,
     setMode(m) {
-      state.mode = m === "key" || m === "openrouter" ? m : "signin";
+      state.mode =
+        m === "key" || m === "openrouter" || m === "codex" ? m : "signin";
       persist();
     },
     orSignIn,
+    orSetKey,
+    codexLogin: () =>
+      Helper.call("/api/codex/login", { method: "POST", body: {} }),
     orInit,
     orSignOut,
     orModels,

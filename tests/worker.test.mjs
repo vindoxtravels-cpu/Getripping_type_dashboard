@@ -220,5 +220,123 @@ check("a request with no origin is refused", r.status === 403);
 r = await call("/api/oauth/token");
 check("GET is refused", r.status === 405);
 
+/* temporary public links for finished videos */
+const bucket = new Map();
+const R2 = {
+  put: async (k, body, o) =>
+    bucket.set(k, {
+      data: Buffer.from(await new Response(body).arrayBuffer()),
+      o,
+    }),
+  head: async (k) =>
+    bucket.has(k)
+      ? {
+          size: bucket.get(k).data.length,
+          httpMetadata: bucket.get(k).o.httpMetadata,
+          customMetadata: bucket.get(k).o.customMetadata,
+        }
+      : null,
+  get: async (k, opt) => {
+    const e = bucket.get(k);
+    return e ? { body: new Response(e.data).body } : null;
+  },
+  delete: async (k) => bucket.delete(k),
+};
+const media = (path, init, env) =>
+  worker.fetch(
+    new Request("https://studio.test" + path, init),
+    env || { MEDIA: R2, ASSETS: { fetch: async () => new Response("asset") } },
+  );
+r = await media("/api/media", {
+  method: "POST",
+  headers: {
+    origin: "https://studio.test",
+    "content-type": "video/mp4",
+    "content-length": "5",
+  },
+  body: "VIDEO",
+});
+const made = await r.json();
+check(
+  "a video upload from this site returns a public link",
+  r.status === 200 &&
+    /^https:\/\/studio\.test\/m\/[a-f0-9]{32}\.mp4$/.test(made.url),
+  JSON.stringify(made),
+);
+r = await media(new URL(made.url).pathname, {});
+check(
+  "that link serves the video back",
+  r.status === 200 &&
+    r.headers.get("content-type") === "video/mp4" &&
+    (await r.text()) === "VIDEO",
+);
+r = await media("/api/media", {
+  method: "POST",
+  headers: {
+    origin: "https://evil.example",
+    "content-type": "video/mp4",
+    "content-length": "5",
+  },
+  body: "VIDEO",
+});
+check("an upload from another website is refused", r.status === 403);
+r = await media("/api/media", {
+  method: "POST",
+  headers: {
+    origin: "https://studio.test",
+    "content-type": "text/html",
+    "content-length": "5",
+  },
+  body: "<b>x",
+});
+check("only video files are accepted", r.status === 415);
+r = await media("/api/media", {
+  method: "POST",
+  headers: {
+    origin: "https://studio.test",
+    "content-type": "video/mp4",
+    "content-length": String(70 * 1024 * 1024),
+  },
+  body: "x",
+});
+check("a video over 60 MB is refused", r.status === 413);
+r = await media("/api/media", {
+  method: "POST",
+  headers: {
+    origin: "http://localhost:5174",
+    "content-type": "video/mp4",
+    "content-length": "5",
+  },
+  body: "VIDEO",
+});
+check(
+  "the local copy of Studio may upload too",
+  r.status === 200 &&
+    r.headers.get("access-control-allow-origin") === "http://localhost:5174",
+);
+r = await media(
+  "/api/media",
+  {
+    method: "POST",
+    headers: {
+      origin: "https://studio.test",
+      "content-type": "video/mp4",
+      "content-length": "5",
+    },
+    body: "VIDEO",
+  },
+  { ASSETS: {} },
+);
+check(
+  "without a storage bucket it says so instead of failing",
+  r.status === 501,
+);
+const key = Object.keys([...bucket.keys()]).length && [...bucket.keys()][0];
+bucket.get(key).o.customMetadata.exp = String(Date.now() - 1000);
+r = await media("/m/" + key, {});
+check("an expired link is gone", r.status === 410 && !bucket.has(key));
+r = await media("/m/not-a-real-id.mp4", {});
+check("a made-up path is not found", r.status === 404);
+
 console.log(failed ? `\n${failed} failed` : "\nall worker checks passed");
 process.exit(failed ? 1 : 0);

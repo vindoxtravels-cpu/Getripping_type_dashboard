@@ -363,6 +363,53 @@ const AI = window.AI;
       AI.mode() !== "openrouter",
   );
 
+  /* an API key made at openrouter.ai/keys */
+  let kerr = null;
+  try {
+    await AI.orSetKey("not-a-key");
+  } catch (e) {
+    kerr = e;
+  }
+  check(
+    "a key that does not look like OpenRouter's is refused",
+    !!kerr && !AI.orConnected(),
+  );
+  const keyFetch = global.fetch;
+  global.fetch = async (url, init = {}) => {
+    seen.push({ url: String(url), init });
+    return String(url).endsWith("/api/v1/key")
+      ? new Response(JSON.stringify({ error: "no" }), {
+          status: init.headers.authorization.endsWith("sk-or-v1-revoked0000")
+            ? 401
+            : 200,
+        })
+      : keyFetch(url, init);
+  };
+  kerr = null;
+  try {
+    await AI.orSetKey("sk-or-v1-revoked0000");
+  } catch (e) {
+    kerr = e;
+  }
+  check(
+    "a key OpenRouter rejects is refused",
+    !!kerr && /rejected/.test(kerr.message) && !AI.orConnected(),
+  );
+  await AI.orSetKey("sk-or-v1-goodkey00000");
+  check(
+    "a good key signs in, is kept, and is sent as the bearer",
+    AI.orConnected() &&
+      AI.mode() === "openrouter" &&
+      localStorage.getItem("rs_or_key") === "sk-or-v1-goodkey00000" &&
+      seen.some(
+        (s) =>
+          s.url.endsWith("/api/v1/key") &&
+          s.init.headers.authorization === "Bearer sk-or-v1-goodkey00000",
+      ),
+  );
+  AI.orSignOut();
+  global.fetch = keyFetch;
+
   console.log(failed ? `\n${failed} failed` : "\nall OpenRouter checks passed");
   process.exit(failed ? 1 : 0);
 })();

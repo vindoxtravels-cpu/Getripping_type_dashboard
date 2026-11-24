@@ -537,72 +537,237 @@
       ],
     ];
   }
-  /** Score a script out of 100 and pin each fix to the second it happens. */
+  /** Score a script out of 100, from what short-form retention depends on: the hook, the structure, the length, the
+   * pace, the call to action and how plain the words are. Each part is scored on its own so the number can be explained.
+   * When your own reels are loaded, the hook features that earned you more engagement move the score, and a views
+   * range is predicted from your median. Pins each fix to the second it happens. */
   function virality(sc) {
-    let score = 100;
-    const fixes = [];
+    const fixes = [],
+      parts = [];
     let t = 0;
     const at = [];
     sc.blocks.forEach((b) => {
       at.push(t);
       t += words(b.text).length / wps(sc);
     });
-    const fix = (sec, pts, msg) => {
-      score -= pts;
-      fixes.push({ t: sec, pts, msg });
-    };
-    const hi = sc.blocks.findIndex((b) => b.type === "hook");
+    const part = (name, got, max) =>
+      parts.push({
+        name,
+        got: Math.max(0, Math.min(max, Math.round(got))),
+        max,
+      });
+    const fix = (sec, msg, pts) => fixes.push({ t: sec, pts: pts || 0, msg });
+    const lines = sc.blocks.filter((b) => b.text.trim()),
+      all = lines.flatMap((b) => words(b.text)),
+      hi = sc.blocks.findIndex((b) => b.type === "hook");
+    /* ---- hook (35) ---- */
+    let h = 0;
+    const hookText = hi === 0 ? sc.blocks[0].text : "";
     if (hi !== 0)
-      fix(0, 25, "Open on the hook. The first line decides the swipe.");
+      fix(0, "Open on the hook. The first line decides the swipe.", 20);
     else {
-      const h = sc.blocks[0].text,
-        hs = words(h).length / wps(sc);
+      const hs = words(hookText).length / wps(sc);
+      h += 8;
+      h += hs <= 3.5 ? 8 : Math.max(0, 8 - (hs - 3.5) * 3);
       if (hs > 3.5)
         fix(
           0,
-          Math.min(15, Math.round((hs - 3.5) * 4)),
           `Hook takes ${hs.toFixed(1)} s to say. Get it under 3.5 s.`,
+          Math.round(Math.min(8, (hs - 3.5) * 3)),
         );
-      if (!/\d/.test(h)) fix(0, 6, "Put a number in the hook.");
-      if (!/\b(you|your|you're)\b/i.test(h))
-        fix(0, 5, 'Talk to the viewer. Use "you".');
+      if (/\d|[$€£]/.test(hookText)) h += 5;
+      else fix(0, "Put a number in the hook.", 5);
+      if (/\b(you|your|you're|you'll)\b/i.test(hookText)) h += 4;
+      else fix(0, 'Talk to the viewer. Use "you".', 4);
+      if (
+        /\b(secret|mistake|nobody|never|stop|why|how|truth|wrong|worst|free|before|only|actually|real|without|instead|dont|don't)\b|\?/i.test(
+          hookText,
+        )
+      )
+        h += 5;
+      else
+        fix(
+          0,
+          "Open a curiosity gap: a mistake, a secret, a contrast or a question.",
+          5,
+        );
+      if (
+        !/^(hey|hi|hello|so|um|okay|today|in this video|welcome)\b/i.test(
+          hookText.trim(),
+        )
+      )
+        h += 5;
+      else fix(0, "Skip the warm-up. Start on the point.", 5);
     }
+    part("Hook", h, 35);
+    /* ---- structure (25) ---- */
+    const body = lines.filter((b) => b.type === "body"),
+      avg = body.length
+        ? body.reduce((s, b) => s + words(b.text).length, 0) / body.length
+        : 0;
+    let st = 0;
+    if (body.length >= 3 && body.length <= 9) st += 8;
+    else if (body.length >= 2) st += 4;
+    if (!body.length) fix(at[1] || 0, "Add body lines. One idea each.", 8);
+    else if (body.length > 12)
+      fix(
+        at[1] || 0,
+        `${body.length} lines is a lot. Cut it to the 5 to 8 that carry the idea.`,
+        4,
+      );
+    if (avg >= 5 && avg <= 16) st += 7;
+    else if (avg) st += 3;
+    if (body.every((b) => words(b.text).length <= 24)) st += 4;
     sc.blocks.forEach((b, i) => {
-      if (!b.text.trim()) fix(at[i], 4, "Empty line. Delete it or fill it.");
+      if (!b.text.trim()) fix(at[i], "Empty line. Delete it or fill it.", 2);
       else if (b.type === "body" && words(b.text).length > 24)
         fix(
           at[i],
-          5,
           `${words(b.text).length}-word line. Split it so each line is one idea.`,
+          4,
         );
     });
-    const ci = sc.blocks.findIndex((b) => b.type === "comment");
-    if (ci < 0 || !/comment/i.test(sc.blocks[ci].text))
-      fix(t, 12, 'End with a comment call-to-action, e.g. "comment PLAYBOOK".');
-    if (t > 75) fix(60, 10, `Runs ${mmss(t)}. Cut it to under 60 s.`);
-    else if (t < 12)
-      fix(
-        t,
-        8,
-        `Only ${mmss(t)} long. Add a payoff before the call-to-action.`,
-      );
     if (
-      sc.blocks.some((b) => b.type === "body") &&
-      !sc.blocks.some(
-        (b) =>
-          b.type === "body" &&
-          /\b(instead|but|so|because|here's)\b/i.test(b.text),
+      body.some((b) =>
+        /\b(instead|but|so|because|here's|however|until|then|now)\b/i.test(
+          b.text,
+        ),
       )
     )
+      st += 4;
+    else if (body.length)
       fix(
         at[1] || 0,
-        4,
         'Add a turn ("instead", "but", "so") to keep people watching.',
+        4,
       );
+    if (body.length && words(body[body.length - 1].text).length >= 4) st += 2;
+    part("Structure", st, 25);
+    /* ---- length (15) ---- */
+    const L = t;
+    let ln =
+      L >= 18 && L <= 45
+        ? 15
+        : L > 45 && L <= 60
+          ? 12
+          : L >= 12 && L < 18
+            ? 10
+            : L > 60 && L <= 75
+              ? 8
+              : L > 75 && L <= 90
+                ? 4
+                : L > 90
+                  ? 1
+                  : 4;
+    if (L > 60)
+      fix(
+        60,
+        `Runs ${mmss(L)}. Under 60 s keeps more of them to the end.`,
+        15 - ln,
+      );
+    else if (L < 12)
+      fix(
+        L,
+        `Only ${mmss(L)} long. Add a payoff before the call-to-action.`,
+        15 - ln,
+      );
+    part("Length", ln, 15);
+    /* ---- pace (10): how fast the words come ---- */
+    const rate = L ? all.length / L : 0;
+    const pc =
+      rate >= 2.2 && rate <= 3.2
+        ? 10
+        : rate > 3.2 && rate <= 3.8
+          ? 6
+          : rate > 3.8
+            ? 2
+            : 4;
+    if (rate > 3.8)
+      fix(
+        0,
+        "The words come faster than people can read them. Trim some or slow the pace.",
+        8,
+      );
+    part("Pace", pc, 10);
+    /* ---- call to action (10) ---- */
+    const ci = sc.blocks.findIndex((b) => b.type === "comment"),
+      cta = ci >= 0 ? sc.blocks[ci].text : "";
+    let ct = 0;
+    if (
+      /\bcomment\b[^.]*["“'][A-Za-z0-9 ]+["”']/i.test(cta) ||
+      /\bcomment [A-Z0-9]{3,}/.test(cta)
+    )
+      ct = 10;
+    else if (/\b(comment|save|share|follow|dm)\b/i.test(cta)) ct = 6;
+    if (ct < 10)
+      fix(
+        L,
+        ct
+          ? 'Make the call-to-action a keyword: comment "PLAYBOOK".'
+          : 'End with a comment call-to-action, e.g. "comment PLAYBOOK".',
+        10 - ct,
+      );
+    part("Call to action", ct, 10);
+    /* ---- plain words (5) ---- */
+    const wl = all.length
+      ? all.reduce((s, w) => s + w.replace(/\W/g, "").length, 0) / all.length
+      : 0;
+    part("Plain words", wl <= 5.2 ? 5 : wl <= 6 ? 3 : 1, 5);
+    let score = parts.reduce((s, p) => s + p.got, 0);
+    /* ---- your own results move it ---- */
+    let calib = [],
+      conf = "structure only",
+      pred = null;
+    try {
+      const reels = typeof liveReels === "function" ? liveReels() : [];
+      if (reels.length >= 6 && hookText) {
+        conf = reels.length >= 15 ? "high" : "medium";
+        const f = Tools.hookFeatures(Tools.firstLine(hookText)),
+          lift = Tools.featureLift(reels);
+        let adj = 0;
+        lift.forEach((x) => {
+          if (!f[x.key] || x.withN < 3 || x.withoutN < 3) return;
+          const d = Math.max(-4, Math.min(6, (x.lift - 1) * 6));
+          if (Math.abs(d) >= 1) {
+            adj += d;
+            calib.push(
+              `${x.label}: ${x.lift.toFixed(1)}× engagement on your reels`,
+            );
+          }
+        });
+        adj = Math.max(-8, Math.min(8, adj));
+        score += adj;
+        const views = reels
+          .map((r) => r.views)
+          .filter(Boolean)
+          .sort((p, q) => p - q);
+        if (views.length >= 6) {
+          const med = views[views.length >> 1],
+            k = Math.max(
+              0.5,
+              Math.min(
+                2.2,
+                Math.exp((Math.max(5, Math.min(100, score)) - 60) / 45),
+              ),
+            );
+          pred = {
+            med,
+            lo: Math.round(med * k * 0.5),
+            hi: Math.round(med * k * 1.6),
+          };
+        }
+      }
+    } catch (e) {
+      /* no reels yet */
+    }
     return {
-      score: Math.max(5, Math.min(100, Math.round(score))),
-      fixes: fixes.sort((a, b) => a.t - b.t),
+      score: Math.max(5, Math.min(96, Math.round(score))), // nothing about a video is certain, so there is no 100
+      fixes: fixes.sort((x, y) => y.pts - x.pts || x.t - y.t),
       length: t,
+      parts,
+      calib,
+      conf,
+      pred,
     };
   }
   const scoreClass = (n) => (n >= 80 ? "good" : n >= 60 ? "ok" : "bad");
@@ -955,6 +1120,34 @@
           });
       if (impState !== mine) return;
       mine.video = v;
+      /* no helper to transcribe the speech: do it here, in the browser, so the script uses what is actually said */
+      if (
+        src.file &&
+        !(v.transcript && v.transcript.segments && v.transcript.segments.length)
+      ) {
+        try {
+          setProg([
+            [`Cut ${v.frames.length} frames`, "done"],
+            ["Listening to the speech…", "run"],
+          ]);
+          const lines = await Captions.transcribe(src.file, {
+            lang: "en",
+            onStatus: (t) => impStatus(t),
+          });
+          v.transcript = {
+            segments: lines.map((l) => ({
+              start: +l.start.toFixed(1),
+              end: +l.end.toFixed(1),
+              text: l.text,
+            })),
+          };
+          v.speechAvailable = true;
+          impStatus("");
+        } catch (e) {
+          impStatus("");
+        }
+      }
+      if (impState !== mine) return;
       renderFrames(v);
       const spoken =
         v.transcript && v.transcript.segments && v.transcript.segments.length;
@@ -1008,6 +1201,7 @@
         themes: fmtThemes().map((t) => t.name),
         fx: RV.FX_OPTIONS,
         niche: S.niche,
+        humour: S.format === "humour",
       });
       if (impState !== mine) return;
       const sc = scriptFrom(
@@ -1770,7 +1964,7 @@
         </div>
       </section>
       <aside class="panel insight">
-        <div class="lab">Virality score</div><div id="ringWrap"></div>
+        <div class="lab">Virality score</div><div id="ringWrap"></div><div id="virParts"></div>
         <div class="lab">Checks</div><ul class="checks" id="checks"></ul>
         <div class="lab">Fixes</div><ul class="fixes" id="fixes"></ul>
         <button class="btn primary wide" id="toProd" type="button">Make the video ${svg("arrow", 16)}</button>
@@ -1785,6 +1979,27 @@
           .join("");
         const v = virality(sc);
         $("#ringWrap").innerHTML = ringHtml(v.score, 112);
+        const nf = (n) =>
+          n >= 1e6
+            ? (n / 1e6).toFixed(1) + "M"
+            : n >= 1e3
+              ? Math.round(n / 1e3) + "K"
+              : String(n);
+        $("#virParts").innerHTML =
+          '<div class="vparts">' +
+          v.parts
+            .map(
+              (p) =>
+                `<div class="vp" title="${p.got} of ${p.max}"><span>${p.name}</span><i><b style="width:${(p.got / p.max) * 100}%"></b></i><em>${p.got}/${p.max}</em></div>`,
+            )
+            .join("") +
+          "</div>" +
+          (v.pred
+            ? `<p class="small vpred">Likely <b>${nf(v.pred.lo)} to ${nf(v.pred.hi)}</b> views, from your median of ${nf(v.pred.med)}. Confidence: ${v.conf}.</p>`
+            : `<p class="muted small vpred">Scored from structure only. Connect Instagram and open Insights so Studio can calibrate it to your own reels.</p>`) +
+          (v.calib.length
+            ? `<p class="muted small">${esc(v.calib.join(" · "))}</p>`
+            : "");
         $("#fixes").innerHTML = v.fixes.length
           ? v.fixes
               .map(
@@ -2097,8 +2312,313 @@
     ].join("\n"),
   });
 
+  /* ---------- timeline: trim, cut silences and fillers, split into shorts ---------- */
+  const WAVE = new Map(); // clip id -> { peaks, sil } (the loudness of the sound and where it goes quiet)
+  async function soundOf(sc) {
+    const id = sc.footage.id;
+    if (WAVE.has(id)) return WAVE.get(id);
+    const out = { peaks: [], sil: [] };
+    const blob = await ClipStore.blob(id);
+    const AC = window.AudioContext || window.webkitAudioContext;
+    let buf = null;
+    if (blob && AC) {
+      const ac = new AC();
+      try {
+        buf = await ac.decodeAudioData(await blob.arrayBuffer());
+      } catch (e) {
+        buf = null;
+      } finally {
+        if (ac.close) ac.close();
+      }
+    }
+    if (buf) {
+      const ch = buf.getChannelData(0),
+        step = Math.max(1, Math.floor(buf.sampleRate * 0.05)),
+        rms = [];
+      for (let i = 0; i + step <= ch.length; i += step) {
+        let s = 0,
+          n = 0;
+        for (let k = 0; k < step; k += 4) {
+          s += ch[i + k] * ch[i + k];
+          n++;
+        }
+        rms.push(Math.sqrt(s / n));
+      }
+      const sorted = [...rms].sort((x, y) => x - y),
+        lo = sorted[Math.floor(sorted.length * 0.1)] || 0,
+        hi = sorted[Math.floor(sorted.length * 0.95)] || 0.1,
+        thr = Math.max(0.004, lo + (hi - lo) * 0.14);
+      let st = -1;
+      rms.forEach((v, i) => {
+        if (v < thr) {
+          if (st < 0) st = i;
+        } else {
+          if (st >= 0 && (i - st) * 0.05 >= 0.3)
+            out.sil.push([st * 0.05, i * 0.05]);
+          st = -1;
+        }
+      });
+      if (st >= 0 && (rms.length - st) * 0.05 >= 0.3)
+        out.sil.push([st * 0.05, rms.length * 0.05]);
+      const n = Math.min(400, rms.length),
+        per = rms.length / n;
+      for (let i = 0; i < n; i++) {
+        let mx = 0;
+        for (let k = Math.floor(i * per); k < Math.floor((i + 1) * per); k++)
+          mx = Math.max(mx, rms[k]);
+        out.peaks.push(Math.min(1, mx / (hi * 1.25)));
+      }
+    }
+    WAVE.set(id, out);
+    return out;
+  }
+  const mergeCuts = (cuts) => {
+    const sorted = cuts
+        .filter((c) => c.b - c.a > 0.03)
+        .sort((x, y) => x.a - y.a),
+      out = [];
+    sorted.forEach((c) => {
+      const last = out[out.length - 1];
+      if (last && c.a <= last.b + 0.02) last.b = Math.max(last.b, c.b);
+      else out.push(Object.assign({}, c));
+    });
+    return out;
+  };
+  /** Cut the quiet stretches: every silence of at least minGap seconds, leaving a short natural pause. */
+  async function cutSilences(sc, minGap) {
+    const snd = await soundOf(sc);
+    let gaps = snd.sil;
+    if (!gaps.length && sc.captions && sc.captions.length > 1)
+      gaps = sc.captions
+        .slice(1)
+        .map((c, i) => [sc.captions[i].end, c.start])
+        .filter((g) => g[1] - g[0] >= 0.3);
+    const pad = 0.15,
+      add = gaps
+        .filter((g) => g[1] - g[0] >= minGap)
+        .map((g) => ({ a: g[0] + pad, b: g[1] - pad, k: "silence" }))
+        .filter((c) => c.b - c.a > 0.1);
+    sc.footage.cuts = mergeCuts(
+      (sc.footage.cuts || []).filter((c) => c.k !== "silence").concat(add),
+    );
+    return add.length;
+  }
+  const FILLER = /\b(?:u+h+m*|u+m+|e+r+m*|a+h+m*|h+m+|m+h*m+)\b[,.!?]?/gi;
+  /** Take "um" and "uh" out of the words, drop stutters, and cut lines that were only filler. */
+  function removeFillers(sc) {
+    if (!sc.captions) return 0;
+    const idx = sc.blocks
+      .map((b, i) => (b.text.trim() ? i : -1))
+      .filter((i) => i >= 0);
+    if (idx.length !== sc.captions.length) return 0;
+    let changed = 0;
+    const gone = [];
+    sc.captions.forEach((c, i) => {
+      const b = sc.blocks[idx[i]];
+      let t = b.text
+        .replace(FILLER, " ")
+        .replace(/\b(\w+)(\s+\1\b)+/gi, "$1")
+        .replace(/\s+([,.!?])/g, "$1")
+        .replace(/^[\s,.\-]+/, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!/[A-Za-z0-9]/.test(t)) gone.push(i);
+      else if (t !== b.text.trim()) {
+        b.text = t.charAt(0).toUpperCase() + t.slice(1);
+        changed++;
+      }
+    });
+    if (gone.length && gone.length < sc.captions.length) {
+      const cuts = gone.map((i) => ({
+        a: sc.captions[i].start,
+        b: sc.captions[i].end,
+        k: "filler",
+      }));
+      sc.footage.cuts = mergeCuts((sc.footage.cuts || []).concat(cuts));
+      const dropB = new Set(gone.map((i) => idx[i]));
+      sc.blocks = sc.blocks.filter((_, i) => !dropB.has(i));
+      sc.captions = sc.captions.filter((_, i) => !gone.includes(i));
+      if (sc.blocks.length) sc.blocks[0].type = "hook";
+    }
+    return changed + gone.length;
+  }
+  /** Cut a long video into shorts: each part ends where a caption line ends, near the length you asked for. */
+  function splitIntoShorts(sc, target) {
+    const f = sc.footage,
+      m = ClipStore.loaded().find((c) => c.id === f.id);
+    if (!m)
+      throw new Error("Your video is still loading. Try again in a moment.");
+    const keep = keepOfF(f, m.duration),
+      total = keepLen(keep),
+      n = Math.max(1, Math.ceil(total / target - 0.08));
+    if (n < 2)
+      throw new Error(
+        `It is only ${mmss(total)} long, so it already fits in one short. Pick a shorter length.`,
+      );
+    const caps = sc.captions || [],
+      idx = sc.blocks
+        .map((b, i) => (b.text.trim() ? i : -1))
+        .filter((i) => i >= 0);
+    const ends = caps.map((c) => mapOut(keep, c.end));
+    const bounds = [0];
+    for (let k = 1; k < n; k++) {
+      const ideal = (total * k) / n;
+      let best = ideal;
+      if (ends.length) {
+        const near = ends.filter(
+          (e) =>
+            Math.abs(e - ideal) < target * 0.25 &&
+            e > bounds[bounds.length - 1] + 8,
+        );
+        if (near.length)
+          best = near.reduce((x, y) =>
+            Math.abs(y - ideal) < Math.abs(x - ideal) ? y : x,
+          );
+      }
+      bounds.push(best);
+    }
+    bounds.push(total);
+    const made = [];
+    for (let k = 0; k < n; k++) {
+      const o1 = bounds[k],
+        o2 = bounds[k + 1],
+        s1 = srcOut(keep, o1),
+        s2 = srcOut(keep, o2 - 0.001);
+      const part = JSON.parse(JSON.stringify(sc));
+      part.id = uid();
+      part.title = `${sc.title} · part ${k + 1} of ${n}`;
+      part.source = "My video";
+      ["prod", "hooks", "dir", "learned"].forEach((x) => delete part[x]);
+      part.footage.trim = { a: s1, b: s2 };
+      part.footage.cuts = (f.cuts || []).filter((c) => c.b > s1 && c.a < s2);
+      if (caps.length && idx.length === caps.length) {
+        const pick = caps
+          .map((c, i) => (c.start >= s1 - 0.05 && c.start < s2 - 0.05 ? i : -1))
+          .filter((i) => i >= 0);
+        part.captions = pick.map((i) => Object.assign({}, caps[i]));
+        part.blocks = pick.map((i, j) =>
+          Object.assign({}, sc.blocks[idx[i]], {
+            type: j === 0 ? "hook" : "body",
+          }),
+        );
+        if (!part.blocks.length) part.blocks = [{ type: "hook", text: "" }];
+      }
+      made.push(normalizeScript(part));
+    }
+    return made;
+  }
+  /** The moment of the original video that the output second t shows (the opposite of mapOut). */
+  function srcOut(keep, t) {
+    let acc = 0;
+    for (const [x, y] of keep) {
+      if (t < acc + (y - x)) return x + (t - acc);
+      acc += y - x;
+    }
+    return keep.length ? keep[keep.length - 1][1] : 0;
+  }
+  function videoTimelineHtml(sc, dis) {
+    const f = sc.footage,
+      m = ClipStore.loaded().find((c) => c.id === f.id),
+      dur = m ? m.duration : 0;
+    if (!dur) return "";
+    const keep = keepOfF(f, dur),
+      kept = keepLen(keep),
+      lo = f.trim && f.trim.a ? f.trim.a : 0,
+      hi = f.trim && f.trim.b ? f.trim.b : dur,
+      cuts = f.cuts || [];
+    return `<div class="tl"><div class="lab">Timeline · trim and cut</div>
+      <canvas id="tlCv" width="900" height="110" role="img" aria-label="Timeline of your video: the sound, your captions and the parts that are cut"></canvas>
+      <p class="muted small" id="tlNote">Keeping <b>${mmss(kept)}</b> of ${mmss(dur)}${cuts.length ? ` · ${cuts.length} cut${cuts.length > 1 ? "s" : ""}` : ""}. Drag across the picture above to select a stretch, then press Cut selection.</p>
+      <div class="fxrow"><span>Start</span><input type="range" id="tlIn" min="0" max="${dur.toFixed(1)}" step="0.1" value="${lo.toFixed(1)}" ${dis}><b id="tlInV">${mmss(lo)}</b></div>
+      <div class="fxrow"><span>End</span><input type="range" id="tlOut" min="0" max="${dur.toFixed(1)}" step="0.1" value="${hi.toFixed(1)}" ${dis}><b id="tlOutV">${mmss(hi)}</b></div>
+      <div class="row tlbtns"><select id="tlSens" ${dis}><option value="0.8">Long pauses only</option><option value="0.5" selected>Normal</option><option value="0.3">Tight</option></select><button type="button" class="btn sm" id="tlSil" ${dis}>Cut silences</button><button type="button" class="btn sm" id="tlFill" ${dis}>Remove fillers (um, uh)</button><button type="button" class="btn sm" id="tlSel" disabled>Cut selection</button><button type="button" class="linkbtn" id="tlReset" ${dis}>Reset</button></div>
+      ${cuts.length ? `<div class="cutlist">${cuts.map((c, i) => `<button type="button" class="chip btnchip" data-uncut="${i}" title="Put this back" ${dis}>${esc(c.k)} ${mmss(c.a)}–${mmss(c.b)} ✕</button>`).join("")}</div>` : ""}
+      <div class="row tlbtns"><span class="muted small">Too long?</span><select id="splLen" ${dis}><option value="30">30 s</option><option value="45">45 s</option><option value="60" selected>60 s</option><option value="90">90 s</option></select><button type="button" class="btn sm primary" id="tlSplit" ${dis}>Split into shorts</button></div>
+      <p class="small" id="tlMsg"></p></div>`;
+  }
+  function drawTimeline(sc, sel) {
+    const cv = $("#tlCv");
+    if (!cv || !sc.footage) return;
+    const f = sc.footage,
+      m = ClipStore.loaded().find((c) => c.id === f.id),
+      dur = m ? m.duration : 0;
+    if (!dur) return;
+    const x = cv.getContext("2d"),
+      W = cv.width,
+      H = cv.height,
+      X = (t) => (t / dur) * W,
+      snd = WAVE.get(f.id),
+      css = getComputedStyle(document.body);
+    x.clearRect(0, 0, W, H);
+    x.fillStyle = "rgba(127,127,160,.12)";
+    x.fillRect(0, 0, W, H);
+    (sc.captions || []).forEach((c) => {
+      x.fillStyle = "rgba(124,92,255,.22)";
+      x.fillRect(X(c.start), 0, Math.max(1, X(c.end) - X(c.start)), 16);
+    });
+    if (snd && snd.peaks.length) {
+      x.fillStyle = "rgba(160,160,190,.85)";
+      snd.peaks.forEach((p, i) => {
+        const h = Math.max(2, p * (H - 30)),
+          w = W / snd.peaks.length;
+        x.fillRect(i * w, 20 + (H - 24 - h) / 2, Math.max(1, w - 1), h);
+      });
+    } else {
+      x.fillStyle = "rgba(160,160,190,.5)";
+      x.font = "13px system-ui";
+      x.fillText(
+        snd ? "No sound in this video" : "Reading the sound…",
+        12,
+        H / 2 + 14,
+      );
+    }
+    const lo = f.trim && f.trim.a ? f.trim.a : 0,
+      hi = f.trim && f.trim.b ? f.trim.b : dur;
+    x.fillStyle = "rgba(10,10,20,.62)";
+    x.fillRect(0, 0, X(lo), H);
+    x.fillRect(X(hi), 0, W - X(hi), H);
+    (f.cuts || []).forEach((c) => {
+      x.fillStyle = "rgba(239,68,68,.45)";
+      x.fillRect(X(c.a), 0, Math.max(2, X(c.b) - X(c.a)), H);
+    });
+    if (sel && sel.b - sel.a > 0.05) {
+      x.fillStyle = "rgba(56,189,248,.35)";
+      x.fillRect(X(sel.a), 0, X(sel.b) - X(sel.a), H);
+      x.strokeStyle = "#38bdf8";
+      x.strokeRect(X(sel.a) + 0.5, 0.5, X(sel.b) - X(sel.a), H - 1);
+    }
+    x.fillStyle = css.color || "#fff";
+  }
   const REFS = new Map(); // script id -> frames of a reference video (not saved)
   /** The uploaded video for a script, once its file is ready: { url, duration, sound, opacity, scrim }. */
+  /** The parts of the video to keep once the trim and the cuts are applied: [[from, to], ...] in seconds. */
+  function keepOfF(f, dur) {
+    const lo = Math.max(0, f.trim && f.trim.a ? f.trim.a : 0),
+      hi = Math.min(dur, f.trim && f.trim.b ? f.trim.b : dur);
+    const cuts = (f.cuts || [])
+      .map((c) => [Math.max(lo, c.a), Math.min(hi, c.b)])
+      .filter((c) => c[1] - c[0] > 0.03)
+      .sort((x, y) => x[0] - y[0]);
+    const keep = [];
+    let cur = lo;
+    cuts.forEach(([x, y]) => {
+      if (x > cur + 0.05) keep.push([cur, x]);
+      cur = Math.max(cur, y);
+    });
+    if (hi > cur + 0.05) keep.push([cur, hi]);
+    return keep.length ? keep : [[lo, Math.max(lo + 0.1, hi)]];
+  }
+  const keepLen = (k) => k.reduce((s, x) => s + (x[1] - x[0]), 0);
+  /** The output second that a moment of the original video lands on. */
+  function mapOut(keep, t) {
+    let acc = 0;
+    for (const [x, y] of keep) {
+      if (t < x) return acc;
+      if (t <= y) return acc + (t - x);
+      acc += y - x;
+    }
+    return acc;
+  }
   const footageFor = (sc) => {
     const f = sc.footage;
     if (!f) return null;
@@ -2107,7 +2627,12 @@
     return m && url
       ? {
           url,
-          duration: m.duration,
+          duration:
+            f.trim || (f.cuts && f.cuts.length)
+              ? keepLen(keepOfF(f, m.duration))
+              : m.duration,
+          keep:
+            f.trim || (f.cuts && f.cuts.length) ? keepOfF(f, m.duration) : null,
           sound: f.sound !== false,
           opacity: f.opacity || 80,
           opacitySet: !!f.opacitySet,
@@ -2131,7 +2656,17 @@
         !vo &&
         sc.captions &&
         sc.captions.length === sc.blocks.filter((b) => b.text.trim()).length
-          ? Captions.timings(sc.captions, foot.duration)
+          ? Captions.timings(
+              foot.keep
+                ? sc.captions.map((c) =>
+                    Object.assign({}, c, {
+                      start: mapOut(foot.keep, c.start),
+                      end: mapOut(foot.keep, c.end),
+                    }),
+                  )
+                : sc.captions,
+              foot.duration,
+            )
           : null;
     return RV.plan(sc, {
       clips: foot ? null : clipPlanFor(sc),
@@ -2308,6 +2843,7 @@
     sc.style.fx.particles = "none";
     sc.capPosSet = true;
     sc.style.fx.graphic = "scene";
+    sc.style.fx.gfxsfx = 0.6;
     sc.style.fx.gset = RV.GFX.map((g) => g[0]);
     addScript(sc);
     S.vidProj = sc.id;
@@ -2321,7 +2857,13 @@
     if (!sc) return;
     revokeVideo(id);
     ClipStore.removeRender(id).catch(() => {});
-    if (sc.footage) ClipStore.remove(sc.footage.id).catch(() => {});
+    if (
+      sc.footage &&
+      !S.scripts.some(
+        (x) => x.id !== id && x.footage && x.footage.id === sc.footage.id,
+      )
+    )
+      ClipStore.remove(sc.footage.id).catch(() => {});
     dropVoice(id);
     S.scripts = S.scripts.filter((x) => x.id !== id);
     if (S.vidProj === id) S.vidProj = null;
@@ -2429,6 +2971,18 @@
       <section class="panel gfxpanel">
         <div class="ph"><h3>${svg("sparkles", 17)} Graphics <small class="muted">${gfxOn(fx).length} on</small></h3><div class="row"><button type="button" class="btn sm" id="gfxShuffle" ${dis} title="Pick a fresh mix of graphics and layouts for every scene">${svg("sparkles", 14)} Shuffle</button><button type="button" class="btn sm" id="gfxAll" ${dis}>All</button><button type="button" class="btn sm" id="gfxNone" ${dis}>None</button></div></div>
         <p class="muted small">Tick the graphics you want. Every line gets its own mix, laid out and animated differently, and the mix changes whenever you edit the script.</p>
+        <div class="fxrow"><span>Graphic sounds</span><div class="seg" id="gfxSnd">${[
+          [0, "Off"],
+          [0.6, "Soft"],
+          [1, "Normal"],
+          [1.5, "Bold"],
+        ]
+          .map(
+            ([k, l]) =>
+              `<button type="button" data-snd="${k}" class="${(fx.gfxsfx || 0) === k ? "on" : ""}" ${dis}>${l}</button>`,
+          )
+          .join("")}</div></div>
+        <p class="muted small">Each graphic plays its own sound in the finished video: ticks for numbers, a coin for money, pops for flags and people, a swish for headlines.</p>
         ${[
           ["hero", "Big graphics"],
           ["small", "Small graphics"],
@@ -2511,6 +3065,7 @@
         <div class="fxrow"><span>Graphics opacity</span><div class="seg" id="footOp">${[100, 80, 60, 40].map((n) => `<button type="button" data-op="${n}" class="${(sc.footage.opacitySet ? sc.footage.opacity || 80 : 0) === n ? "on" : ""}" ${dis}>${n}%</button>`).join("")}</div></div>
         <div class="fxrow"><span>Dim the video</span><div class="seg" id="footDim">${[0, 20, 35, 50].map((n) => `<button type="button" data-dim="${n}" class="${(sc.footage.scrim == null ? 20 : sc.footage.scrim) === n ? "on" : ""}" ${dis}>${n}%</button>`).join("")}</div></div>
         <div class="switches"><label class="switch"><input type="checkbox" id="footSound" ${sc.footage.sound !== false ? "checked" : ""} ${dis}><span class="knob"></span><span>Keep the video's own sound</span></label></div>
+        ${videoTimelineHtml(sc, dis)}
         <div class="capbox"><div class="lab">Auto captions</div>
           <p class="muted small">${sc.captions ? `${sc.captions.length} caption lines from your video's speech. Change the words in Scripts; they stay timed to the speech.` : "Write the captions from the speech in your video. It runs in this browser, so the sound is never uploaded. The first time it downloads a small speech model."}</p>
           <div class="row"><select id="capLang" ${dis}><option value="en">English</option><option value="multi">Other languages</option></select><button type="button" class="btn sm primary" id="capGo" ${dis}>${svg("mic", 14)} ${sc.captions ? "Generate again" : "Generate auto captions"}</button></div>
@@ -2572,7 +3127,7 @@
         <div class="ph"><h3>Your video</h3><span class="chip">${(v.ext || "mp4").toUpperCase()}${v.size ? " · " + (v.size / 1e6).toFixed(1) + " MB" : ""}${v.duration ? " · " + mmss(v.duration) : ""}</span></div>
         <div class="res"><video class="result-video" src="${esc(v.url)}" controls playsinline loop></video>
           <div class="res-side"><a class="btn primary wide" href="${esc(v.url)}" download="${slug(sc.title)}.${v.ext || "mp4"}" ${v.external ? 'target="_blank" rel="noopener"' : ""}>${svg("download", 17)} Download</a>
-            ${IG.connected() ? `<button class="btn primary wide" id="sched" type="button">${svg("calendar", 16)} Schedule to Instagram</button>` : `<button class="btn wide" id="sched" type="button">${svg("calendar", 16)} Schedule post</button><p class="muted small">Connect Instagram (bottom left) to post this straight from the calendar.</p>`}
+            <button class="btn primary wide" id="sched" type="button">${svg("calendar", 16)} Post or schedule</button>
             <button class="btn wide danger-o" id="delVideo" type="button">${svg("trash", 15)} Delete video</button>
             <p class="muted small">${v.ext === "webm" ? "Your browser saved WebM. Instagram needs MP4: <code>ffmpeg -i video.webm -c:v libx264 -pix_fmt yuv420p -c:a aac out.mp4</code>" : v.external ? "Returned by your webhook." : "Saved in this browser. Press Download to keep a copy on your computer."}</p></div></div>`
           : `<div class="ph"><h3>Your video</h3></div><p class="muted">Press <b>Render video</b>. A ${mmss(p.duration)} reel takes about ${mmss(p.duration)} to render, because it is recorded in real time. Keep this tab open.</p>`
@@ -2755,6 +3310,139 @@
             sc.footage[key] = +r.value / 100;
           });
     });
+    $$("#gfxSnd [data-snd]").forEach(
+      (b) =>
+        (b.onclick = () =>
+          change(() => {
+            sc.style.fx.gfxsfx = +b.dataset.snd;
+          })),
+    );
+    if (sc.footage && $("#tlCv")) {
+      let sel = null;
+      const cv = $("#tlCv"),
+        dur =
+          (ClipStore.loaded().find((c) => c.id === sc.footage.id) || {})
+            .duration || 1,
+        tAt = (e) => {
+          const r = cv.getBoundingClientRect();
+          return Math.max(
+            0,
+            Math.min(dur, ((e.clientX - r.left) / r.width) * dur),
+          );
+        },
+        msg = (t, bad) => {
+          const el = $("#tlMsg");
+          if (el) {
+            el.textContent = t;
+            el.className = "small " + (bad ? "bad" : "okline");
+          }
+        };
+      soundOf(sc)
+        .then(() => drawTimeline(sc, sel))
+        .catch(() => drawTimeline(sc, sel));
+      drawTimeline(sc, sel);
+      let from = null;
+      cv.onpointerdown = (e) => {
+        from = tAt(e);
+        sel = { a: from, b: from };
+        cv.setPointerCapture(e.pointerId);
+      };
+      cv.onpointermove = (e) => {
+        if (from == null) return;
+        const t = tAt(e);
+        sel = { a: Math.min(from, t), b: Math.max(from, t) };
+        drawTimeline(sc, sel);
+        $("#tlSel").disabled = sel.b - sel.a < 0.15;
+      };
+      cv.onpointerup = () => {
+        from = null;
+      };
+      $("#tlSel").onclick = () => {
+        if (!sel || sel.b - sel.a < 0.15) return;
+        change(() => {
+          sc.footage.cuts = mergeCuts(
+            (sc.footage.cuts || []).concat([{ a: sel.a, b: sel.b, k: "cut" }]),
+          );
+        });
+      };
+      const tin = $("#tlIn"),
+        tout = $("#tlOut"),
+        trimTo = () => {
+          const a0 = +tin.value,
+            b0 = +tout.value;
+          if (b0 - a0 < 1) {
+            msg("Keep at least one second.", true);
+            return;
+          }
+          change(() => {
+            sc.footage.trim =
+              a0 <= 0.05 && b0 >= dur - 0.05 ? null : { a: a0, b: b0 };
+            if (!sc.footage.trim) delete sc.footage.trim;
+          });
+        };
+      tin.oninput = () => ($("#tlInV").textContent = mmss(+tin.value));
+      tout.oninput = () => ($("#tlOutV").textContent = mmss(+tout.value));
+      tin.onchange = trimTo;
+      tout.onchange = trimTo;
+      $("#tlSil").onclick = async (e) => {
+        busy(e.currentTarget, true, "Listening…");
+        try {
+          const n = await cutSilences(sc, +$("#tlSens").value);
+          if (!n) {
+            busy(e.currentTarget, false);
+            msg("No silences that long. Try Tight.", true);
+            return;
+          }
+          invalidate(sc);
+          save();
+          viewProduction();
+        } catch (err) {
+          busy(e.currentTarget, false);
+          msg(err.message, true);
+        }
+      };
+      $("#tlFill").onclick = () => {
+        const n = removeFillers(sc);
+        if (!n) {
+          msg(
+            sc.captions
+              ? "No fillers found in the captions."
+              : "Write the auto captions first, then Studio can find the fillers.",
+            true,
+          );
+          return;
+        }
+        invalidate(sc);
+        save();
+        viewProduction();
+      };
+      $("#tlReset").onclick = () =>
+        change(() => {
+          delete sc.footage.cuts;
+          delete sc.footage.trim;
+        });
+      $$("#view [data-uncut]").forEach(
+        (b) =>
+          (b.onclick = () =>
+            change(() => {
+              sc.footage.cuts.splice(+b.dataset.uncut, 1);
+            })),
+      );
+      $("#tlSplit").onclick = () => {
+        try {
+          const parts = splitIntoShorts(sc, +$("#splLen").value);
+          parts.reverse().forEach((p) => S.scripts.unshift(p));
+          S.activeId = parts[parts.length - 1].id;
+          save();
+          toast(
+            `Made ${parts.length} shorts. They are in Scripts, all from the same video.`,
+          );
+          go(1);
+        } catch (err) {
+          msg(err.message, true);
+        }
+      };
+    }
     const fs = $("#footSound");
     if (fs)
       fs.onchange = () =>
@@ -3371,30 +4059,22 @@
   }
   const weekOf = (day) =>
     Math.floor(Math.round((parseDay(day) - weekStart(0)) / 864e5) / 7);
+  const SEED_TITLES = [
+    "Stop giving out free trials",
+    "Do you guys wanna get way more users",
+    "You can now run Claude on autopilot",
+    "10 lazy marketing tips that work",
+  ];
   function ensurePosts() {
-    if (S.posts) return;
-    const ws = weekStart(0);
-    S.posts = [
-      "Stop giving out free trials",
-      "Do you guys wanna get way more users",
-      "You can now run Claude on autopilot",
-      "10 lazy marketing tips that work",
-    ].map((title, i) => {
-      const d = new Date(ws);
-      d.setDate(ws.getDate() + 3 + i);
-      return {
-        id: uid(),
-        scriptId: null,
-        title,
-        date: ymd(d),
-        time: i === 0 ? "07:51" : "08:00",
-        status: i === 0 ? "posted" : "scheduled",
-        feed: true,
-        trial: false,
-        theme: THEMES[[0, 3, 1, 2][i]].name,
-      };
-    });
-    S.selPost = S.posts[0].id;
+    if (!S.posts) S.posts = [];
+    if (!S.seedClean) {
+      /* the calendar used to start with four made-up posts: they are not yours, so they go */
+      S.posts = S.posts.filter(
+        (p) => !(p.scriptId == null && SEED_TITLES.includes(p.title)),
+      );
+      S.seedClean = true;
+      save();
+    }
   }
   function learnBox(sel) {
     const sc = S.scripts.find((x) => x.id === sel.scriptId);
@@ -3432,7 +4112,8 @@
       <div class="trow"><span>Feed</span><button type="button" class="toggle ${sel.feed ? "on" : ""}" id="tFeed" aria-label="Post to feed" aria-pressed="${sel.feed}"></button></div>
       <div class="trow"><span>Trial reel</span><button type="button" class="toggle ${sel.trial ? "on" : ""}" id="tTrial" aria-label="Post as trial reel" aria-pressed="${sel.trial}"></button></div>
       ${sel.status === "posted" ? "" : `<div class="trow"><span>When</span><span class="when"><input type="date" id="pDate" value="${sel.date}"><input type="time" id="pTime" value="${sel.time}"></span></div>`}
-      <button type="button" class="postbtn ${sel.status === "posted" ? "done" : "go"}" id="postNow">${sel.status === "posted" ? "✓ Posted " + DAY_NAMES[parseDay(sel.date).getDay()] + " " + time12(sel.time) : "Mark as posted"}</button>
+      ${netBox(sel)}
+      ${sel.platforms && sel.platforms.length && sel.status !== "posted" ? `<button type="button" class="postbtn go" id="postNowNet" ${sel.status === "posting" ? "disabled" : ""}>${sel.status === "posting" ? "Posting…" : sel.status === "scheduled" ? "Post now" : "Try again"}</button>` : `<button type="button" class="postbtn ${sel.status === "posted" ? "done" : "go"}" id="postNow">${sel.status === "posted" ? "✓ Posted " + DAY_NAMES[parseDay(sel.date).getDay()] + " " + time12(sel.time) : "Mark as posted"}</button>`}
       ${learnBox(sel)}
       <button type="button" class="linkbtn" id="rmPost">Remove from calendar</button>`;
         })()
@@ -3453,7 +4134,7 @@
               const sc = S.scripts.find((x) => x.id === p.scriptId),
                 th = themeByName(sc ? sc.style.theme : p.theme) || THEMES[0];
               return `<button type="button" class="slot" data-post="${p.id}"><div class="thumb" style="--bg:${th.bg};--fg:${th.fg};--ac:${th.ac}"><span>${esc(p.title)}</span></div>
-          <span class="t">${time12(p.time)}</span><span class="chip ${p.status === "posted" ? "good" : ""}">${p.status === "posted" ? (p.learned ? "✓ Posted · learned" : "✓ Posted") : p.trial ? "Trial reel" : "Scheduled"}</span></button>`;
+          <span class="t">${time12(p.time)}</span><span class="chip ${p.status === "posted" ? "good" : p.status === "failed" || p.status === "missed" ? "bad" : ""}">${p.status === "posted" ? (p.learned ? "✓ Posted · learned" : "✓ Posted") : p.status === "posting" ? "Posting…" : p.status === "failed" ? "Failed" : p.status === "missed" ? "Missed" : p.platforms && p.platforms.length ? "Scheduled · " + p.platforms.length + (p.platforms.length > 1 ? " networks" : " network") : p.trial ? "Trial reel" : "Scheduled"}</span></button>`;
             })
             .join("") ||
           `<button type="button" class="slot empty" data-add="${ymd(d)}" aria-label="Add post">+</button>`
@@ -3522,6 +4203,14 @@
           viewCalendar();
         }
       };
+    const pn = $("#postNowNet");
+    if (pn)
+      pn.onclick = async () => {
+        pn.disabled = true;
+        await publishPost(sel, true);
+        viewCalendar();
+      };
+    if (!$("#postNow")) return afterCalendar(sel);
     $("#postNow").onclick = () => {
       if (sel.status === "posted") return;
       const n = new Date();
@@ -3535,6 +4224,9 @@
       confetti();
       viewCalendar();
     };
+    afterCalendar(sel);
+  }
+  function afterCalendar(sel) {
     $("#rmPost").onclick = () => {
       S.posts = S.posts.filter((p) => p.id !== sel.id);
       S.selPost = null;
@@ -3591,9 +4283,403 @@
         viewCalendar();
       };
   }
+  /* ---------- post or schedule: Instagram, LinkedIn, Facebook, X ---------- */
+  const netName = (id) =>
+    (Social.PLATFORMS.find((p) => p.id === id) || {}).name || id;
+  function netBox(sel) {
+    if (!sel.platforms || !sel.platforms.length) return "";
+    return `<div class="netbox">${sel.platforms
+      .map((n) => {
+        const r = sel.results && sel.results[n];
+        return `<div class="netrow"><span class="chip ${r ? (r.ok ? "good" : "bad") : ""}">${r ? (r.ok ? "✓" : "✕") : "•"} ${esc(netName(n))}</span><small class="muted">${r ? esc(r.msg) : sel.status === "posting" ? "Posting…" : "Waiting for " + time12(sel.time)}</small></div>`;
+      })
+      .join(
+        "",
+      )}${sel.status === "scheduled" ? `<p class="muted small">Studio posts it at this time while it is open in your browser. If it is closed, it asks you the next time you open it.</p>` : ""}</div>`;
+  }
+  const HOSTED_URLS = new Map(); // script id -> { url, at }
+  /** Put the finished video where the networks can fetch it, then publish to each chosen network. Returns { net: { ok, msg } }. */
+  async function publishPost(p, announce) {
+    const sc = S.scripts.find((x) => x.id === p.scriptId);
+    p.status = "posting";
+    p.results = p.results || {};
+    save();
+    let failed = 0;
+    try {
+      if (!sc) throw new Error("The script for this post was deleted.");
+      if (!IG.signedIn())
+        throw new Error("Sign in with Composio first (bottom left, Connect).");
+      await Social.refresh();
+      const r = await ClipStore.getRender(sc.id);
+      if (!r || !r.blob)
+        throw new Error(
+          "The finished video is not saved in this browser. Render it again.",
+        );
+      const ext = r.ext || "webm";
+      let h = HOSTED_URLS.get(sc.id);
+      const need = (p.platforms || []).filter(
+        (n) => !(p.results[n] && p.results[n].ok),
+      );
+      if (need.some((n) => n !== "twitter") && ext !== "mp4")
+        throw new Error(
+          "Your browser saved the video as WebM. Instagram, LinkedIn and Facebook need MP4.",
+        );
+      if (!h || Date.now() - h.at > 5 * 864e5) {
+        h = { url: await Social.host(r.blob, ext), at: Date.now() };
+        HOSTED_URLS.set(sc.id, h);
+      }
+      for (const n of need) {
+        try {
+          const msg = await Social.publish(n, {
+            caption: p.caption || sc.title,
+            title: sc.title,
+            videoUrl: h.url,
+            account: (p.accounts || {})[n],
+          });
+          p.results[n] = { ok: true, msg };
+        } catch (err) {
+          failed++;
+          p.results[n] = { ok: false, msg: err.message || "Failed." };
+        }
+        save();
+      }
+      p.error = failed
+        ? "Some networks failed. Open the post and press Try again."
+        : "";
+    } catch (err) {
+      failed++;
+      p.error = err.message || "Posting failed.";
+    }
+    p.status = failed ? "failed" : "posted";
+    if (!failed) {
+      const n = new Date();
+      p.date = ymd(n);
+      p.time = `${String(n.getHours()).padStart(2, "0")}:${String(n.getMinutes()).padStart(2, "0")}`;
+      S.statsPost = p.id;
+    }
+    save();
+    if (announce)
+      toast(
+        failed ? p.error : "Posted to " + p.platforms.map(netName).join(", "),
+      );
+    return p;
+  }
+  let dueBusy = false;
+  /** Posts that have come due. Runs every half minute while Studio is open, and once when it opens. */
+  async function runDue() {
+    if (dueBusy || !S.posts) return;
+    const now = Date.now(),
+      due = S.posts.filter(
+        (p) =>
+          p.status === "scheduled" &&
+          p.platforms &&
+          p.platforms.length &&
+          new Date(p.date + "T" + (p.time || "08:00")).getTime() <= now,
+      );
+    if (!due.length) return;
+    dueBusy = true;
+    try {
+      for (const p of due) {
+        if (
+          now - new Date(p.date + "T" + (p.time || "08:00")).getTime() >
+          6 * 36e5
+        ) {
+          p.status = "missed";
+          p.error =
+            "Studio was closed when this was due. Press Try again to post it now.";
+          save();
+          continue;
+        }
+        await publishPost(p, true);
+      }
+    } finally {
+      dueBusy = false;
+      if (onStage("calendar")) viewCalendar();
+    }
+  }
+  setInterval(runDue, 30000);
+  setTimeout(runDue, 4000);
+  const captionOf = (sc) => {
+    const t = sc.blocks.filter((b) => b.text.trim());
+    if (!t.length) return sc.title;
+    const cta = t.find((b) => b.type === "comment");
+    const head = sc.captions
+      ? t
+          .slice(0, 3)
+          .map((b) => b.text.trim())
+          .join(" ")
+      : t[0].text.trim();
+    return head + (cta ? "\n\n" + cta.text.trim() : "");
+  };
+  const shd = document.createElement("dialog");
+  shd.id = "shareDlg";
+  shd.className = "sharedlg";
+  document.body.appendChild(shd);
+  shd.addEventListener("click", (e) => {
+    if (e.target === shd) shd.close();
+  });
+  let SH = null;
+  async function openShare(scriptId, date) {
+    const sc = S.scripts.find((x) => x.id === scriptId) || active(),
+      tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    SH = {
+      id: sc.id,
+      sel: new Set(),
+      acct: {},
+      caption: captionOf(sc),
+      mode: date ? "later" : "now",
+      date: date || ymd(tomorrow),
+      time: "08:00",
+      msg: "",
+      bad: false,
+      busy: false,
+      info: "",
+    };
+    drawShare();
+    shd.showModal();
+    if (IG.signedIn() && videoOf(sc)) {
+      try {
+        await Social.refresh();
+      } catch (e) {
+        SH.msg = e.message;
+        SH.bad = true;
+      }
+      if (SH && shd.open) drawShare();
+    }
+  }
+  function drawShare() {
+    if (!SH) return;
+    const sc = S.scripts.find((x) => x.id === SH.id);
+    if (!sc) return;
+    const v = videoOf(sc),
+      signed = IG.signedIn();
+    const head = `<div class="ph"><h3>Post or schedule</h3><button type="button" class="x" id="shX" aria-label="Close">${svg("x", 15)}</button></div><p class="muted">${esc(sc.title)}</p>`;
+    if (!v) {
+      shd.innerHTML = `${head}<p class="warn">This video isn't rendered yet. Render it first, then choose where to post it. Studio only asks you to connect your accounts once there is a video to post.</p>
+      <div class="row end"><button type="button" class="linkbtn" id="shReserve">Just reserve a calendar slot</button><button type="button" class="btn primary" id="shStudio">Go to the Studio</button></div>`;
+      $("#shX").onclick = () => shd.close();
+      $("#shStudio").onclick = () => {
+        shd.close();
+        S.activeId = sc.id;
+        go(2);
+      };
+      $("#shReserve").onclick = () => {
+        shd.close();
+        ensurePosts();
+        const p = {
+          id: uid(),
+          scriptId: sc.id,
+          title: sc.title,
+          date: SH.date,
+          time: SH.time,
+          status: "scheduled",
+          feed: true,
+          trial: false,
+        };
+        S.posts.push(p);
+        S.selPost = p.id;
+        S.weekOffset = weekOf(p.date);
+        save();
+        go(3);
+      };
+      return;
+    }
+    const webm = v.ext === "webm";
+    const rows = Social.PLATFORMS.map((n) => {
+      const accs = signed ? Social.accountsOf(n.toolkit) : [],
+        ok = accs.length > 0,
+        blocked = webm && n.id !== "twitter";
+      return `<div class="shnet ${ok ? "" : "off"}"><label><input type="checkbox" data-net="${n.id}" ${SH.sel.has(n.id) && ok && !blocked ? "checked" : ""} ${ok && !blocked ? "" : "disabled"}><b>${esc(n.name)}</b> <small class="muted">${esc(n.note)}</small></label>
+        ${ok ? (accs.length > 1 ? `<select data-acc="${n.id}">${accs.map((a) => `<option value="${esc(a.id)}" ${SH.acct[n.id] === a.id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>` : `<span class="muted small">${esc(accs[0].name)}</span>`) : signed ? `<button type="button" class="btn sm" data-conn="${n.toolkit}">Connect</button>` : ""}</div>`;
+    }).join("");
+    shd.innerHTML = `${head}
+      <div class="shvid">${svg("check", 14)} Video ready · ${mmss(v.duration || 0)} · ${(v.ext || "").toUpperCase()}${v.size ? " · " + (v.size / 1e6).toFixed(1) + " MB" : ""}</div>
+      ${webm ? `<p class="warn small">Your browser saved WebM. Instagram, LinkedIn and Facebook need MP4, so only X is available. Download it and convert: <code>ffmpeg -i video.webm -c:v libx264 -pix_fmt yuv420p -c:a aac out.mp4</code></p>` : ""}
+      <div class="lab">Where to post</div>
+      ${signed ? "" : `<div class="state">${svg("link", 16)}<div><b>Sign in with Composio</b><span>Composio connects your Instagram, LinkedIn, Facebook and X accounts. You sign in once; Studio never sees your passwords.</span></div></div><button type="button" class="btn primary wide" id="shSign">${svg("link", 16)} Sign in with Composio</button>`}
+      ${signed ? `<div class="shnets">${rows}</div><div class="row"><button type="button" class="linkbtn" id="shCheck">I connected one: check again</button></div>` : ""}
+      ${SH.info ? `<p class="small okline">${esc(SH.info)}</p>` : ""}
+      <label>Caption<textarea id="shCap" rows="5" maxlength="2200">${esc(SH.caption)}</textarea></label>
+      <div class="seg" id="shMode"><button type="button" data-m="now" class="${SH.mode === "now" ? "on" : ""}">Post now</button><button type="button" data-m="later" class="${SH.mode === "later" ? "on" : ""}">Schedule</button></div>
+      ${SH.mode === "later" ? `<div class="row"><label style="flex:1">Date <input id="shDate" type="date" value="${SH.date}"></label><label style="flex:1">Time <input id="shTime" type="time" value="${SH.time}"></label></div><p class="muted small">Studio sends it at that time while it is open in your browser. If it is closed then, it asks you next time.</p>` : ""}
+      <p class="small ${SH.bad ? "bad" : "okline"}" id="shMsg">${esc(SH.msg)}</p>
+      <div class="row end"><button type="button" class="btn ghost" id="shCancel">Close</button><button type="button" class="btn primary" id="shGo" ${SH.busy ? "disabled" : ""}>${SH.busy ? "Working…" : SH.mode === "now" ? "Post now" : "Schedule"}</button></div>`;
+    $("#shX").onclick = $("#shCancel").onclick = () => shd.close();
+    const ss = $("#shSign");
+    if (ss)
+      ss.onclick = async () => {
+        try {
+          await IG.signIn();
+        } catch (e) {
+          SH.msg = e.message;
+          SH.bad = true;
+          drawShare();
+        }
+      };
+    const keepCap = () => {
+      const c = $("#shCap");
+      if (c) SH.caption = c.value;
+    };
+    $$("#shareDlg [data-net]").forEach(
+      (c) =>
+        (c.onchange = () => {
+          if (c.checked) SH.sel.add(c.dataset.net);
+          else SH.sel.delete(c.dataset.net);
+        }),
+    );
+    $$("#shareDlg [data-acc]").forEach(
+      (s2) => (s2.onchange = () => (SH.acct[s2.dataset.acc] = s2.value)),
+    );
+    Social.PLATFORMS.forEach((n) => {
+      const accs = Social.accountsOf(n.toolkit);
+      if (accs.length && !SH.acct[n.id]) SH.acct[n.id] = accs[0].id;
+    });
+    $$("#shareDlg [data-conn]").forEach(
+      (b) =>
+        (b.onclick = async () => {
+          keepCap();
+          busy(b, true, "Getting the link…");
+          try {
+            const url = await Social.connectLink(b.dataset.conn);
+            window.open(url, "_blank", "noopener");
+            SH.info =
+              "Finish connecting in the tab that opened, then press “I connected one: check again”.";
+            SH.msg = "";
+          } catch (e) {
+            SH.msg = e.message;
+            SH.bad = true;
+          }
+          drawShare();
+        }),
+    );
+    const ck = $("#shCheck");
+    if (ck)
+      ck.onclick = async () => {
+        keepCap();
+        busy(ck, true, "Checking…");
+        try {
+          await Social.refresh();
+          SH.info = "";
+          SH.msg = "";
+        } catch (e) {
+          SH.msg = e.message;
+          SH.bad = true;
+        }
+        drawShare();
+      };
+    $$("#shMode [data-m]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          keepCap();
+          SH.mode = b.dataset.m;
+          drawShare();
+        }),
+    );
+    const dt = $("#shDate"),
+      tm = $("#shTime");
+    if (dt) dt.onchange = () => (SH.date = dt.value);
+    if (tm) tm.onchange = () => (SH.time = tm.value || "08:00");
+    $("#shGo").onclick = async () => {
+      keepCap();
+      const nets = [...SH.sel].filter(
+        (n) =>
+          Social.accountsOf(Social.PLATFORMS.find((p) => p.id === n).toolkit)
+            .length,
+      );
+      if (!nets.length) {
+        SH.msg =
+          "Pick at least one network. Connect one above if none is listed.";
+        SH.bad = true;
+        drawShare();
+        return;
+      }
+      if (!SH.caption.trim()) {
+        SH.msg = "Write a caption first.";
+        SH.bad = true;
+        drawShare();
+        return;
+      }
+      if (SH.mode === "later" && !SH.date) {
+        SH.msg = "Pick a date.";
+        SH.bad = true;
+        drawShare();
+        return;
+      }
+      if (
+        SH.mode === "later" &&
+        new Date(SH.date + "T" + (SH.time || "08:00")).getTime() <
+          Date.now() - 60000
+      ) {
+        SH.msg =
+          "That time has already passed. Pick a later one, or choose Post now.";
+        SH.bad = true;
+        drawShare();
+        return;
+      }
+      ensurePosts();
+      const accounts = {};
+      nets.forEach((n) => (accounts[n] = SH.acct[n]));
+      const p = {
+        id: uid(),
+        scriptId: sc.id,
+        title: sc.title,
+        date: SH.mode === "now" ? ymd(new Date()) : SH.date,
+        time: SH.mode === "now" ? "00:00" : SH.time || "08:00",
+        status: "scheduled",
+        feed: true,
+        trial: false,
+        platforms: nets,
+        accounts,
+        caption: SH.caption,
+        results: {},
+      };
+      S.posts.push(p);
+      S.selPost = p.id;
+      S.weekOffset = weekOf(p.date);
+      save();
+      if (SH.mode === "later") {
+        shd.close();
+        toast(
+          `Scheduled ${DAY_NAMES[parseDay(p.date).getDay()]} ${time12(p.time)} on ${nets.map(netName).join(", ")}`,
+        );
+        go(3);
+        return;
+      }
+      SH.busy = true;
+      SH.msg = "Uploading the video and posting… keep this tab open.";
+      SH.bad = false;
+      drawShare();
+      await publishPost(p, false);
+      SH.busy = false;
+      const lines = nets.map((n) =>
+        p.results[n]
+          ? (p.results[n].ok ? "✓ " : "✕ ") +
+            netName(n) +
+            ": " +
+            p.results[n].msg
+          : "",
+      );
+      SH.msg =
+        p.status === "posted"
+          ? lines.join("  ·  ")
+          : (p.error ? p.error + "  " : "") + lines.join("  ·  ");
+      SH.bad = p.status !== "posted";
+      if (p.status === "posted") {
+        const n2 = new Date();
+        p.time = `${String(n2.getHours()).padStart(2, "0")}:${String(n2.getMinutes()).padStart(2, "0")}`;
+        save();
+        confetti();
+      }
+      drawShare();
+    };
+  }
   const sdlg = $("#schedule");
   let schedFor = null;
   function openSchedule(scriptId, date) {
+    return openShare(scriptId, date);
+  }
+  function openScheduleOld(scriptId, date) {
     const sc = S.scripts.find((x) => x.id === scriptId) || active();
     schedFor = sc.id;
     const tomorrow = new Date();
@@ -4346,6 +5432,7 @@
         reference: genRef,
         topic: $("#genTopic").value.trim(),
         niche: S.niche,
+        humour: S.format === "humour",
       });
       startFromParts(r, "Like " + shortTitle(genRef.title), genRef.permalink);
     } catch (err) {
@@ -4369,6 +5456,47 @@
 
   /* ---------- 06 Remix ---------- */
   function slidesFor(sc) {
+    const lines = sc.blocks
+      .filter((b) => b.text.trim())
+      .map((b) => b.text.trim());
+    /* a video with captions: the slides follow what is said, a few sentences to a slide */
+    if (sc.captions && sc.captions.length && lines.length >= 3) {
+      const text = lines.join(" "),
+        sent = (text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text])
+          .map((x) => x.trim())
+          .filter(Boolean),
+        total = words(text).length,
+        slides = Math.min(8, Math.max(3, Math.ceil(total / 18))),
+        per = Math.max(10, Math.min(30, Math.ceil(total / slides)));
+      const groups = [];
+      let cur = [];
+      sent.forEach((x) => {
+        const n = words(cur.join(" ")).length;
+        if (
+          cur.length &&
+          n + words(x).length > per * 1.35 &&
+          groups.length < slides - 1
+        ) {
+          groups.push(cur.join(" "));
+          cur = [];
+        }
+        cur.push(x);
+      });
+      if (cur.length) groups.push(cur.join(" "));
+      const first = words(groups[0]);
+      return [
+        {
+          cover: true,
+          text:
+            sc.title &&
+            sc.title !== "My video" &&
+            !/^(video|img|mov)[-_ ]?\d/i.test(sc.title)
+              ? sc.title
+              : first.slice(0, 12).join(" "),
+        },
+        ...groups.map((g, i) => ({ n: i + 1, text: g })),
+      ];
+    }
     const body = sc.blocks
       .filter((b) => b.type === "body" && b.text.trim())
       .slice(0, 6);
@@ -4573,7 +5701,24 @@
     if (!AI.orConnected()) {
       box.innerHTML = `<div class="state">${svg("sparkles", 16)}<div><b>Sign in with OpenRouter</b><span>One click. OpenRouter gives Studio a key of your own and your usage is billed to your OpenRouter credits. Pick any model, such as Claude, GPT or Gemini, to be the AI director. It works on this deployed site and on your computer, with no helper.</span></div></div>
       <button type="button" class="btn primary wide" id="orSignIn">${svg("sparkles", 16)} Sign in with OpenRouter</button>
-      <p class="muted small">You can set a spending limit when you approve it, and revoke the key any time at openrouter.ai/keys.</p>`;
+      <p class="muted small">You can set a spending limit when you approve it, and revoke the key any time at openrouter.ai/keys.</p>
+      <details class="how"><summary>Or use an OpenRouter API key</summary>
+        <label>OpenRouter API key<input id="orKeyIn" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-…"></label>
+        <div class="row end"><button type="button" class="btn" id="orKeyGo">Use this key</button></div>
+        <p class="muted small">Make a key at openrouter.ai/keys. Studio checks it with OpenRouter and keeps it only in this browser. Free models need no credits.</p></details>`;
+      $("#orKeyGo").onclick = async (e) => {
+        busy(e.currentTarget, true, "Checking the key…");
+        try {
+          await AI.orSetKey($("#orKeyIn").value);
+          apiMsg("Signed in with your OpenRouter key.", "ok");
+          renderAiTabs();
+          renderRailCards();
+          applyAiChange();
+        } catch (err) {
+          apiMsg(err.message, "bad");
+          busy(e.currentTarget, false);
+        }
+      };
       $("#orSignIn").onclick = async (e) => {
         busy(e.currentTarget, true, "Opening OpenRouter…");
         try {
@@ -4647,6 +5792,74 @@
       }
     };
   }
+  /* Codex: your ChatGPT account through the Codex program on your own computer, like Sign in with Claude */
+  function renderCodex() {
+    const box = $("#aiCodexBox"),
+      st = AI.status(),
+      c = st.codex;
+    let html;
+    if (!st.helper)
+      html = `<div class="state off">${svg("link", 16)}<div><b>Codex runs through the helper</b><span>Start it in the project folder with <code>./bridge/start.sh${AI.hosted ? " --allow " + esc(location.origin) : ""}</code>, then connect it under Sign in. Codex itself must be installed on that computer.</span></div></div>
+      <div class="row end"><button type="button" class="btn" id="cxCheck">Check again</button></div>`;
+    else if (!c || !c.installed)
+      html = `<div class="state off">${svg("x", 16)}<div><b>Codex isn’t installed on this computer</b><span>Install it with <code>npm install -g @openai/codex</code>, then press Check again.</span></div></div>
+      <div class="row end"><button type="button" class="btn" id="cxCheck">Check again</button></div>`;
+    else if (!c.loggedIn)
+      html = `<div class="state">${svg("key", 16)}<div><b>Sign in with Codex</b><span>Opens the Codex sign-in in your browser. Use your ChatGPT account. Studio then asks Codex to write and direct, with no API key.</span></div></div>
+      <button type="button" class="btn primary wide" id="cxSign">${svg("sparkles", 16)} Sign in with Codex</button>
+      <div class="row end"><button type="button" class="btn" id="cxCheck">Already signed in? Check again</button></div>`;
+    else
+      html = `<div class="state ok">${svg("check", 16)}<div><b>Signed in with Codex</b><span>Studio uses Codex for scripts and direction. Codex can’t look at pictures, so reading a reference video’s frames still needs Claude or an OpenRouter model with 👁.</span></div></div>
+      <div class="row end"><button type="button" class="btn primary" id="cxTest">Test</button></div>`;
+    box.innerHTML = html;
+    const chk = $("#cxCheck");
+    if (chk)
+      chk.onclick = async () => {
+        busy(chk, true, "Checking…");
+        await AI.refresh();
+        busy(chk, false);
+        renderCodex();
+        renderRailCards();
+      };
+    const sg = $("#cxSign");
+    if (sg)
+      sg.onclick = async () => {
+        busy(sg, true, "Opening Codex sign-in…");
+        try {
+          const r = await AI.codexLogin();
+          apiMsg(
+            r.url
+              ? "Finish signing in in the window that opened. If none opened, open this link: " +
+                  r.url
+              : "Finish signing in in the window that opened, then press Check again.",
+          );
+          for (let i = 0; i < 40; i++) {
+            await sleep(3000);
+            await AI.refresh();
+            if (AI.status().codex && AI.status().codex.loggedIn) break;
+          }
+          renderCodex();
+          renderRailCards();
+        } catch (err) {
+          apiMsg(err.message, "bad");
+        } finally {
+          busy(sg, false);
+        }
+      };
+    const tt = $("#cxTest");
+    if (tt)
+      tt.onclick = async (e) => {
+        busy(e.currentTarget, true, "Asking Codex…");
+        try {
+          await AI.test();
+          apiMsg("Connected. Codex answered.", "ok");
+        } catch (err) {
+          apiMsg(err.message, "bad");
+        } finally {
+          busy(e.currentTarget, false);
+        }
+      };
+  }
   function renderAiTabs() {
     const m = AI.mode();
     $$("#aiTabs [data-mode]").forEach((b) =>
@@ -4655,7 +5868,9 @@
     $("#aiSignin").hidden = m !== "signin";
     $("#aiKeyBox").hidden = m !== "key";
     $("#aiOrBox").hidden = m !== "openrouter";
+    $("#aiCodexBox").hidden = m !== "codex";
     if (m === "openrouter") renderOpenRouter();
+    if (m === "codex") renderCodex();
     const hn = $("#aiHostNote");
     hn.hidden = !AI.hosted;
     if (AI.hosted)

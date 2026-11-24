@@ -23,6 +23,17 @@
     "INSTAGRAM_GET_IG_MEDIA_INSIGHTS",
   ]);
 
+  /* The tools used to publish. They only run when you press Post or Schedule on a finished video. */
+  const WRITE = new Set([
+    "INSTAGRAM_POST_IG_USER_MEDIA",
+    "INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH",
+    "LINKEDIN_UPLOAD_VIDEO",
+    "LINKEDIN_CREATE_VIDEO_POST",
+    "FACEBOOK_LIST_MANAGED_PAGES",
+    "FACEBOOK_CREATE_VIDEO_POST",
+    "TWITTER_CREATION_OF_A_POST",
+  ]);
+
   class IGError extends Error {
     constructor(m, info) {
       super(m);
@@ -479,9 +490,9 @@
     };
   }
   /** Runs several read-only Instagram tools in one request. Resolves [{ ok, data, error }] in the same order. */
-  async function runMany(calls, account) {
+  async function runMany(calls, account, allow) {
     calls.forEach((c) => {
-      if (!READ_ONLY.has(c.tool))
+      if (!(allow || READ_ONLY).has(c.tool))
         throw new IGError("That tool is not allowed: " + c.tool);
     });
     const out = await callTool("COMPOSIO_MULTI_EXECUTE_TOOL", {
@@ -493,7 +504,9 @@
       ),
       sync_response_to_workbench: false,
       memory: {},
-      thought: "Read Instagram insights for the dashboard",
+      thought: allow
+        ? "Publish the finished video"
+        : "Read Instagram insights for the dashboard",
     });
     const body = out.data || out;
     let results = body.results || [];
@@ -1213,6 +1226,14 @@
     refresh,
     findByUrl,
     setup: () => setup,
+    signedIn: () => !!tokens,
+    tool: (name, args) => {
+      if (!/^COMPOSIO_(SEARCH_TOOLS|MANAGE_CONNECTIONS)$/.test(name))
+        throw new IGError("That tool is not allowed: " + name);
+      return callTool(name, args);
+    },
+    exec: (calls, account) => runMany(calls, account, WRITE),
+    findUrl,
     connected: () => accounts.size > 0,
     IGError,
   };

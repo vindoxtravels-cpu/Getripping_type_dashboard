@@ -240,7 +240,54 @@ Your endpoint may answer with `{ "videoUrl": "https://..." }` (done), `{ "status
 
 ## The virality score
 
-A rule-based score out of 100, not a trained model. It starts at 100 and loses points for a hook that isn't first or takes over 3.5 s to say, no number or "you" in the hook, lines over 24 words, empty lines, no comment call-to-action, a length under 12 s or over 75 s, and no turn word ("instead", "but", "so"). Each fix is pinned to the second it applies to. Speaking speed is 2.2, 2.6 or 3.2 words per second for Calm, Balanced and Punchy.
+A transparent model out of 100, not a trained one. It adds up six parts you can see in the Scripts screen: Hook (35: first line, under 3.5 s to say, a number, "you", a curiosity gap, no warm-up), Structure (25: 3 to 9 body lines of 5 to 16 words, a turn word, a payoff), Length (15: best between 18 and 45 s), Pace (10: 2.2 to 3.2 words a second), Call to action (10: a comment keyword scores most) and Plain words (5). The score never reaches 100, because nothing about a video is certain. Each fix is pinned to the second it applies to, biggest first.
+
+When your Instagram reels are loaded (6 or more), the hook features that earned you more engagement (a number, a question, "you", a short hook, a problem) move the score by up to 8 points, and Studio shows a likely views range from your median views, with the confidence (medium from 6 reels, high from 15). With no reels it says "structure only" and predicts no views. Run `node tests/virality.test.js`.
+
+## Timeline, cuts and shorts
+
+In the Studio, "Your video" has a timeline: the sound as a waveform, your caption lines, and the parts you cut in red.
+
+- **Trim**: the Start and End sliders.
+- **Cut silences**: finds every quiet stretch from the loudness of the sound (in the browser) and cuts the ones longer than the sensitivity you pick, leaving a short natural pause. Falls back to the gaps between caption lines when the video has no readable sound.
+- **Remove fillers**: takes "um", "uh", "er", "hmm" and repeated words out of the captions, and cuts the time of lines that were only filler.
+- **Cut selection**: drag across the timeline, then press the button. Click a red chip to put a cut back.
+- **Split into shorts**: cuts a long video into parts of about 30, 45, 60 or 90 s, each ending where a caption line ends. Each part is its own script that shares the same video file (the file is kept until the last part using it is deleted).
+
+Cuts are stored as time ranges on the original video (`footage.cuts`, `footage.trim`), so nothing is re-encoded until you render. The captions keep their original times and are mapped onto the shortened video. Run `node tests/cuts.test.js`.
+
+## Graphic sounds
+
+Graphics panel, "Graphic sounds" (Off, Soft, Normal, Bold). Each graphic plays its own sound in the rendered video, from the same composition that draws it: rising ticks for counters, gauges and bars, a coin for money, pops for flags and people, a swish for headlines and callouts. The sounds are synthesised in the browser and mixed into the recording.
+
+## Posting and scheduling (Instagram, LinkedIn, Facebook, X)
+
+After a video is rendered, **Post or schedule** appears. Studio asks you to connect accounts only then: sign in to Composio once, then press Connect next to a network. Pick the networks and the caption, then Post now or Schedule.
+
+- The finished video is uploaded to this site for a temporary public link (7 days), because the networks fetch the video from a link. This needs a storage bucket bound to the Worker as `MEDIA` (see below). The link is never listed anywhere.
+- Instagram posts a reel, LinkedIn a video post, Facebook a video on a Page you manage, and X a post with the caption and the video link (X's tools can't take a video file here). LinkedIn, Facebook and Instagram need MP4; if your browser saved WebM, only X is offered.
+- Scheduled posts are sent by Studio at their time **while it is open in your browser** (it checks every 30 s). Posts more than 6 hours late are marked Missed and wait for you to press Try again. Each network's result is kept, and Try again only repeats the ones that failed.
+
+To turn on video hosting, create the bucket once and bind it in `wrangler.jsonc`:
+
+```
+npx wrangler r2 bucket create vvisa-media
+```
+
+```jsonc
+"r2_buckets": [{ "binding": "MEDIA", "bucket_name": "vvisa-media" }]
+```
+
+Until then, posting says that hosting is not set up. Posting is separate from the read-only Insights tools: only the publishing tools listed in `instagram.js` can run.
+
+## Codex and OpenRouter keys
+
+- **Codex** (Settings, AI & voice, Codex): the helper runs the `codex` program on your computer (`npm install -g @openai/codex`), signed in with your ChatGPT account, read-only and with no tools. It writes scripts and directs scenes. It cannot look at pictures. The helper's Codex routes were written against the Codex command line but have not been run against a real installation.
+- **OpenRouter API key** (Settings, OpenRouter, "Or use an OpenRouter API key"): paste a key from openrouter.ai/keys. Studio checks it with OpenRouter and keeps it only in this browser. Free models need no credits.
+
+## Scripts from a reference video
+
+A reference video is turned into a script of its lines, not a summary. For a video file with no helper, Studio listens to the speech in the browser first (the same model as auto captions). In the Cartoon humour format the prompt asks for the jokes beat by beat, with the setup as the hook and the punchline last. Run `node tests/reference_script.test.js`.
 
 ## Files
 
@@ -248,6 +295,7 @@ A rule-based score out of 100, not a trained model. It starts at 100 and loses p
 - `app.js`: the six screens, dialogs and app logic
 - `video.js`: the video engine (scene planner, animated renderer, effects, recorder, beat synthesizer)
 - `instagram.js`: Composio sign-in (OAuth with PKCE) and the Instagram client
+- `social.js`: publishing to Instagram, LinkedIn, Facebook and X through Composio
 - `worker.js`, `wrangler.jsonc`, `.assetsignore`: the Cloudflare deployment and its Composio proxy
 - `post.js`: the film-look shader (dither, halftone, riso, pixel, thermal, duotone, X-ray)
 - `crt.js`, `THIRD_PARTY.md`: the CRT / VHS post-process adapted from Lemo-Opuscar (MIT) and its licence
@@ -263,6 +311,7 @@ A rule-based score out of 100, not a trained model. It starts at 100 and loses p
 - `tests/openrouter.test.js`: checks Sign in with OpenRouter and its requests. Run `node tests/openrouter.test.js`
 - `tests/helper.test.js`: checks how a deployed site pairs with the helper. Run `node tests/helper.test.js`
 - `tests/worker.test.mjs`: checks the Worker's sign-in relay. Run `node tests/worker.test.mjs`
+- `tests/cuts.test.js`, `tests/virality.test.js`, `tests/carousel.test.js`, `tests/reference_script.test.js`: cuts and shorts, the score, carousels from captions, reference scripts
 - `tests/instagram.test.js`: checks the Composio sign-in and Instagram client against a stand-in for Composio. Run `node tests/instagram.test.js`
 
 Research on the reference landing page is on the [`rea-output` branch](../../tree/rea-output/2026-11-18-getripping-landing).

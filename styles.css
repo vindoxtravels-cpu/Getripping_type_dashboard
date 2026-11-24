@@ -3999,3 +3999,135 @@ html {
   width: 130px;
   accent-color: var(--violet);
 }
+
+.tl {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.tl canvas {
+  width: 100%;
+  height: 110px;
+  border-radius: 10px;
+  touch-action: none;
+  cursor: crosshair;
+  display: block;
+}
+.tlbtns {
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  align-items: center;
+}
+.tl input[type="range"] {
+  flex: 1;
+  accent-color: var(--violet);
+}
+.cutlist {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.vparts {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 6px;
+}
+.vp {
+  display: grid;
+  grid-template-columns: 96px 1fr 38px;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+.vp i {
+  height: 6px;
+  border-radius: 4px;
+  background: rgba(127, 127, 160, 0.2);
+  overflow: hidden;
+  display: block;
+}
+.vp b {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--violet), #ec4899);
+  border-radius: 4px;
+}
+.vp em {
+  font-style: normal;
+  color: var(--muted);
+  text-align: right;
+}
+.vpred {
+  margin: 4px 0 8px;
+}
+
+.sharedlg {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--panel, #14141c);
+  color: inherit;
+  padding: 20px;
+  width: min(560px, calc(100vw - 32px));
+  max-height: 90vh;
+  overflow: auto;
+}
+.sharedlg::backdrop {
+  background: rgba(5, 5, 12, 0.6);
+  backdrop-filter: blur(4px);
+}
+.sharedlg .ph {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.sharedlg textarea {
+  width: 100%;
+  resize: vertical;
+}
+.shvid {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin: 4px 0 10px;
+  font-size: 13px;
+  color: #34d399;
+}
+.shnets {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+}
+.shnet {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.shnet.off {
+  opacity: 0.85;
+}
+.shnet label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.shnet select {
+  max-width: 190px;
+}
+.netbox {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+}
+.netrow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}

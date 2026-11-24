@@ -251,6 +251,7 @@
     gshuffle: 0,
     mood: "auto",
     sfx: false,
+    gfxsfx: 0,
     alternate: false,
     clipfit: "crop",
     outline: false,
@@ -379,6 +380,7 @@
     gshuffle: 0,
     mood: "auto",
     sfx: false,
+    gfxsfx: 0,
     alternate: false,
     clipfit: "crop",
     outline: false,
@@ -517,6 +519,7 @@
       mark: "underline",
       graphic: "scene",
       sfx: true,
+      gfxsfx: 0,
       alternate: false,
     }),
     "Annotated explainer": Object.assign({}, OFF, {
@@ -5843,12 +5846,24 @@
   }
   const lerp = (a, b, k) => a + (b - a) * k;
   /** Draw the footage for time t. The picture glides between full screen, card and hidden at each scene change. */
+  /** Where in the original video the output second t falls, when parts of it are cut out: keep = [[from, to], ...]. */
+  function srcAt(keep, t) {
+    let acc = 0;
+    for (const [a, b] of keep) {
+      if (t < acc + (b - a)) return a + (t - acc);
+      acc += b - a;
+    }
+    const last = keep[keep.length - 1];
+    return last ? Math.max(last[0], last[1] - 0.05) : 0;
+  }
+  const keepLen = (keep) => keep.reduce((a, k) => a + (k[1] - k[0]), 0);
   function drawFootage(ctx, p, t, fx, s, st) {
     const f = p.footage,
       e = footEl(f),
       v = e.v,
       dur = v.duration && isFinite(v.duration) ? v.duration : f.duration || 1,
-      want = (t + (f.start || 0)) % dur,
+      want =
+        f.keep && f.keep.length ? srcAt(f.keep, t) : (t + (f.start || 0)) % dur,
       mode = (s && s.footMode) || "full",
       prevM =
         s && s.index > 0 ? p.scenes[s.index - 1].footMode || "full" : mode;
@@ -5861,7 +5876,7 @@
     /* stay in step with the clock without jumping: a little faster or slower for small drift, a seek only for big drift */
     let drift = want - v.currentTime;
     if (dur > 2 && drift < -dur / 2) drift += dur; // the clock wrapped round the end
-    if (Math.abs(drift) > 1.5 || v.ended) {
+    if (Math.abs(drift) > (f.keep ? 0.35 : 1.5) || v.ended) {
       if (!e.seekAt || performance.now() - e.seekAt > 800) {
         e.seekAt = performance.now();
         try {
@@ -5987,6 +6002,18 @@
     g.gain.value = duck ? 0.3 : 0.8;
     src.connect(g);
     g.connect(dest);
+    if (p.footage.keep && p.footage.keep.length) {
+      /* cut video: play each kept part one after the other */
+      let at = 0;
+      p.footage.keep.forEach(([a, b]) => {
+        const s2 = ac.createBufferSource();
+        s2.buffer = buf;
+        s2.connect(g);
+        s2.start(ac.currentTime + at, a, Math.max(0.05, b - a));
+        at += b - a;
+      });
+      return src;
+    }
     src.start(0, (p.footage.start || 0) % Math.max(0.1, buf.duration));
     return src;
   }
@@ -6839,6 +6866,7 @@
         if (move) out.push({ t: t0, kind: "whoosh", g: 0.05 });
         else out.push({ t: t0, kind: "pop", f: 300 * v, g: 0.22 });
       }
+      if (p.fx.graphic === "scene" && p.fx.gfxsfx > 0) return;
       if (p.fx.graphic === "scene") {
         out.push({ t: t0 + 0.1, kind: "pop", f: 340 * v, g: 0.2 });
         out.push({ t: t0 + 0.25, kind: "pop", f: 260 * v, g: 0.16 });
@@ -6892,6 +6920,86 @@
     });
     return out.filter((c) => c.t < p.duration);
   }
+  /** A sound for each graphic on screen, from the same composition that draws it: ticks for numbers, a coin for money,
+   * pops for flags and people, a swish for headlines and callouts. */
+  function gfxCuesOf(p) {
+    const out = [],
+      vol = p.fx.gfxsfx || 1;
+    if (p.fx.graphic !== "scene") return out;
+    p.scenes.forEach((s, si) => {
+      if (!s.text || !s.text.trim()) return;
+      const comp = composeOf(p, s),
+        t0 = s.start + 0.12,
+        v = 0.92 + 0.16 * rnd(p.seed + si * 3),
+        sc = sceneOf(s),
+        g = (x) => x * vol;
+      if (!comp || !comp.hero) {
+        out.push({ t: t0, kind: "pop", f: 330 * v, g: g(0.16) });
+        return;
+      }
+      const h = comp.hero,
+        tick = (n, f0, step, gap, gn) => {
+          for (let i = 0; i < n; i++)
+            out.push({
+              t: t0 + 0.1 + i * gap,
+              kind: "click",
+              f: f0 * Math.pow(step, i),
+              g: g(gn),
+            });
+        };
+      if (["counter", "gauge", "meter", "donut"].includes(h)) {
+        tick(8, 520, 1.09, 0.12, 0.1);
+        out.push({ t: t0 + 1.25, kind: "hit", g: g(0.24) });
+      } else if (["bars", "trend"].includes(h)) {
+        tick(5, 480, 1.122, 0.14, 0.13);
+        out.push({ t: t0 + 1.15, kind: "pop", f: 520, g: g(0.16) });
+      } else if (["steps", "process", "checklist", "timeline"].includes(h)) {
+        const n = Math.min(
+          5,
+          (sc.items && sc.items.length) || (sc.years && sc.years.length) || 3,
+        );
+        tick(n, 520, 1.19, 0.3, 0.15);
+      } else if (["flags", "people", "chips", "stars"].includes(h)) {
+        for (let i = 0; i < 4; i++)
+          out.push({
+            t: t0 + 0.12 + i * 0.17,
+            kind: "pop",
+            f: (360 + i * 70) * v,
+            g: g(0.17),
+          });
+        out.push({ t: t0 + 0.85, kind: "sparkle", g: g(0.1) });
+      } else if (h === "money") {
+        for (let i = 0; i < 3; i++)
+          out.push({ t: t0 + 0.15 + i * 0.22, kind: "ching", g: g(0.13) });
+      } else if (h === "reactions") {
+        for (let i = 0; i < 5; i++)
+          out.push({
+            t: t0 + 0.1 + i * 0.13 + rnd(p.seed + i + si) * 0.05,
+            kind: "pop",
+            f: (500 + rnd(p.seed + i * 5 + si) * 400) * v,
+            g: g(0.1),
+          });
+      } else if (["compare", "flow", "isoblocks"].includes(h)) {
+        out.push({ t: t0, kind: "swish", g: g(0.05) });
+        out.push({ t: t0 + 0.3, kind: "pop", f: 380 * v, g: g(0.2) });
+        out.push({ t: t0 + 0.55, kind: "click", f: 760, g: g(0.13) });
+      } else {
+        out.push({ t: t0, kind: "swish", g: g(0.05) });
+        out.push({ t: t0 + 0.18, kind: "pop", f: 310 * v, g: g(0.2) });
+      }
+      (comp.smalls || [])
+        .slice(0, 2)
+        .forEach((x, k) =>
+          out.push({
+            t: t0 + 0.4 + k * 0.2,
+            kind: "pop",
+            f: (600 + k * 160) * v,
+            g: g(0.09),
+          }),
+        );
+    });
+    return out.filter((c) => c.t < p.duration);
+  }
   function scheduleCues(ac, dest, p) {
     const master = ac.createGain(),
       now = ac.currentTime;
@@ -6918,11 +7026,37 @@
       o.start(time);
       o.stop(time + len + 0.02);
     };
-    cuesOf(p).forEach((c) => {
+    const list = (p.fx.sfx ? cuesOf(p) : []).concat(
+      p.fx.gfxsfx > 0 ? gfxCuesOf(p) : [],
+    );
+    list.forEach((c) => {
       const t = now + c.t;
       if (c.kind === "click") tone(t, c.f, c.f * 0.98, 0.16, c.g, "triangle");
       else if (c.kind === "pop") tone(t, c.f, c.f * 0.35, 0.14, c.g);
-      else if (c.kind === "hit") {
+      else if (c.kind === "ching") {
+        tone(t, 1568, 1560, 0.3, c.g, "triangle");
+        tone(t + 0.07, 2093, 2080, 0.4, c.g * 0.8, "triangle");
+      } else if (c.kind === "sparkle") {
+        [1320, 1760, 2349].forEach((f, i) =>
+          tone(t + i * 0.06, f, f * 1.01, 0.22, c.g, "sine"),
+        );
+      } else if (c.kind === "swish") {
+        const s = ac.createBufferSource(),
+          f = ac.createBiquadFilter(),
+          gn = ac.createGain();
+        s.buffer = nb;
+        f.type = "highpass";
+        f.frequency.setValueAtTime(1200, t);
+        f.frequency.exponentialRampToValueAtTime(6000, t + 0.22);
+        gn.gain.setValueAtTime(0.0001, t);
+        gn.gain.exponentialRampToValueAtTime(c.g, t + 0.08);
+        gn.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+        s.connect(f);
+        f.connect(gn);
+        gn.connect(master);
+        s.start(t);
+        s.stop(t + 0.28);
+      } else if (c.kind === "hit") {
         tone(t, 130, 42, 0.5, c.g * 1.4);
         tone(t, 880, 860, 0.12, c.g * 0.3, "triangle");
       } else if (c.kind === "whoosh") {
@@ -7285,6 +7419,7 @@
         !!o.audioBuffer ||
         o.music !== false ||
         !!p.fx.sfx ||
+        p.fx.gfxsfx > 0 ||
         !!(p.footage && p.footage.sound),
       AC = window.AudioContext || window.webkitAudioContext;
     if (wantAudio && AC) {
@@ -7358,7 +7493,10 @@
     if (p.footage) {
       const fe = footEl(p.footage);
       try {
-        fe.v.currentTime = p.footage.start || 0;
+        fe.v.currentTime =
+          p.footage.keep && p.footage.keep.length
+            ? p.footage.keep[0][0]
+            : p.footage.start || 0;
       } catch (x) {
         /* not seekable yet */
       }
@@ -7366,7 +7504,7 @@
     }
     if (footBuf) footAudioStart(ac, dest, p, footBuf, !!voice);
     if (voice) voice.start(); // same moment as the video clock
-    if (ac && dest && p.fx.sfx) scheduleCues(ac, dest, p);
+    if (ac && dest && (p.fx.sfx || p.fx.gfxsfx > 0)) scheduleCues(ac, dest, p);
     if (ac && dest && o.music !== false)
       scheduleBeat(
         ac,

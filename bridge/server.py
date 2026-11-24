@@ -216,6 +216,86 @@ def claude_ask(system, user, model):
     return str(j.get("result", ""))
 
 
+def find_codex():
+    env = os.environ.get("CODEX_BIN")
+    if env and os.access(env, os.X_OK):
+        return env
+    found = shutil.which("codex")
+    if found:
+        return found
+    for c in (Path.home() / ".local/bin/codex", Path("/opt/homebrew/bin/codex"), Path("/usr/local/bin/codex"), Path.home() / ".npm-global/bin/codex"):
+        if os.access(c, os.X_OK):
+            return str(c)
+    return None
+
+
+def codex_status():
+    b = find_codex()
+    if not b:
+        return {"installed": False}
+    try:
+        with tempfile.TemporaryDirectory() as cwd:
+            r = subprocess.run([b, "login", "status"], capture_output=True, text=True, timeout=25, cwd=cwd)
+        text = ((r.stdout or "") + " " + (r.stderr or "")).strip()
+    except Exception as e:  # noqa: BLE001
+        return {"installed": True, "loggedIn": False, "error": str(e)[:200]}
+    return {"installed": True, "loggedIn": r.returncode == 0 and bool(re.search(r"logged in", text, re.I)), "detail": text[:160]}
+
+
+_codex_login = {"proc": None, "lines": []}
+
+
+def codex_login():
+    """Starts Codex's own sign-in (ChatGPT account); it opens your browser. The page then polls codex_status()."""
+    b = find_codex()
+    if not b:
+        raise RuntimeError("Codex is not installed on this computer. Install it with: npm install -g @openai/codex")
+    p = _codex_login["proc"]
+    if not (p and p.poll() is None):
+        _codex_login["lines"] = []
+        p = subprocess.Popen([b, "login"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, cwd=tempfile.gettempdir())
+        _codex_login["proc"] = p
+
+        def pump():
+            for line in p.stdout:  # type: ignore[union-attr]
+                _codex_login["lines"].append(line.strip())
+                del _codex_login["lines"][:-50]
+        threading.Thread(target=pump, daemon=True).start()
+    for _ in range(16):
+        time.sleep(0.25)
+        if any("https://" in l for l in _codex_login["lines"]):
+            break
+    return {"started": True, "url": next((m.group(0) for l in _codex_login["lines"] for m in [re.search(r"https://\S+", l)] if m), None)}
+
+
+def codex_ask(system, user):
+    """Asks Codex for a text answer: read-only, no tools, in an empty folder."""
+    b = find_codex()
+    if not b:
+        raise RuntimeError("Codex is not installed on this computer.")
+    prompt = (system + "\n\n" if system else "") + user
+    if not CLAUDE_SLOTS.acquire(timeout=5):
+        raise RuntimeError("Codex is busy with another request. Try again in a moment.")
+    try:
+        with tempfile.TemporaryDirectory() as cwd:
+            out = os.path.join(cwd, "answer.txt")
+            r = subprocess.run([b, "exec", "--skip-git-repo-check", "--sandbox", "read-only", "--output-last-message", out, "-"],
+                               input=prompt, capture_output=True, text=True, timeout=240, cwd=cwd)
+            text = ""
+            if os.path.exists(out):
+                text = Path(out).read_text(encoding="utf-8", errors="replace").strip()
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Codex took too long to answer. Try again.")
+    finally:
+        CLAUDE_SLOTS.release()
+    if not text:
+        msg = (r.stderr or r.stdout or "Codex returned nothing.").strip()
+        if re.search(r"login|auth|sign", msg, re.I):
+            msg = "Codex is not signed in. Use Sign in with Codex in the app."
+        raise RuntimeError(msg[-300:])
+    return text
+
+
 def claude_vision(system, text, images, model):
     """Claude looks at frames. Images go in as message content, so every tool can stay switched off."""
     b = find_claude()
@@ -606,6 +686,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"text": claude_ask(str(body.get("system", ""))[:4000], user, str(body.get("model", "sonnet")))})
             if path == "/api/claude/login":
                 return self._json(200, claude_login())
+            if path == "/api/codex/login":
+                return self._json(200, codex_login())
+            if path == "/api/codex/ask":
+                user = str(body.get("user", ""))
+                if not user or len(user) > 30000:
+                    raise RuntimeError("Prompt must be 1 to 30000 characters.")
+                return self._json(200, {"text": codex_ask(str(body.get("system", ""))[:4000], user)})
             if path == "/api/verba/session":
                 return self._json(200, verba_session())
             if path == "/api/tts/edge":
@@ -627,6 +714,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"token": TOKEN, "edge": bool(edge_tts), "claudeInstalled": bool(find_claude()), "ffmpeg": bool(FFMPEG and FFPROBE), "speech": bool(WhisperModel)})
             if path == "/api/claude/status":
                 return self._json(200, claude_status())
+            if path == "/api/codex/status":
+                return self._json(200, codex_status())
             if path == "/api/tts/voices":
                 return self._json(200, {"voices": edge_voices()})
             return self._json(404, {"error": "Not found."})
