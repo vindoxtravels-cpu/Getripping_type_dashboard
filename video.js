@@ -614,6 +614,9 @@
   let HAS_LOOK = false,
     TOP_LAYOUT = false,
     BOTTOM_LAYOUT = false,
+    CAP_Y = null, // where you dragged the captions on your own video: fractions of the frame
+    CAP_X = 0.5,
+    CAP_OFF = false,
     CARD_CAP = null; // captions sitting on top of the video card: { maxW, maxH, cy }
   let FACE = ["800", FONT];
   const faceFont = (size) => `${FACE[0]} ${size}px ${FACE[1]}`;
@@ -868,22 +871,26 @@
             : W - 130,
       maxH = CARD_CAP
         ? CARD_CAP.maxH
-        : TOP_LAYOUT
+        : CAP_Y != null
           ? 330
-          : BOTTOM_LAYOUT
-            ? 300
-            : s.motif || s.gfx
-              ? 620
-              : 800,
+          : TOP_LAYOUT
+            ? 330
+            : BOTTOM_LAYOUT
+              ? 300
+              : s.motif || s.gfx
+                ? 620
+                : 800,
       cy = CARD_CAP
         ? CARD_CAP.cy
-        : TOP_LAYOUT
-          ? 300
-          : BOTTOM_LAYOUT
-            ? H * 0.8
-            : s.motif || s.gfx || HAS_LOOK
-              ? H * 0.58
-              : H * 0.46;
+        : CAP_Y != null
+          ? H * CAP_Y
+          : TOP_LAYOUT
+            ? 300
+            : BOTTOM_LAYOUT
+              ? H * 0.8
+              : s.motif || s.gfx || HAS_LOOK
+                ? H * 0.58
+                : H * 0.46;
     let size = CARD_CAP
         ? 54
         : TOP_LAYOUT
@@ -922,9 +929,13 @@
       size -= 4;
     }
     const blockH = lines.length * lh,
-      y0 = cy - blockH / 2 + size * 0.9;
+      y0 = cy - blockH / 2 + size * 0.9,
+      shiftX = CARD_CAP || CAP_Y == null ? 0 : (CAP_X - 0.5) * W;
     lines.forEach((ln, li) => {
-      let x = (W - ln.w) / 2;
+      let x = Math.max(
+        28,
+        Math.min(W - 28 - ln.w, (W - ln.w) / 2 + shiftX),
+      ); // never past the edge of the frame
       ln.items.forEach((it) => {
         it.x = x;
         it.y = y0 + li * lh;
@@ -5895,7 +5906,7 @@
         }
       }
     }
-    if (Math.abs(drift) > (f.keep ? 0.35 : 1.5) || v.ended) {
+    if (Math.abs(drift) > 0.45 || v.ended) {
       if (!e.seekAt || performance.now() - e.seekAt > 800) {
         e.seekAt = performance.now();
         try {
@@ -6079,6 +6090,9 @@
       p.scenes[p.scenes.length - 1];
     /* over your own video: the captions follow the scene's frame (on the card, or where you put them) */
     CARD_CAP = null;
+    CAP_Y = p.footage && p.footage.capY != null ? p.footage.capY : null;
+    CAP_X = p.footage && p.footage.capX != null ? p.footage.capX : 0.5;
+    CAP_OFF = !!(p.footage && p.footage.capOff);
     const fm = p.footage ? s.footMode || "full" : null;
     if (fm === "card") {
       const c = footCard(p.footage);
@@ -6258,7 +6272,7 @@
       L.lines.forEach((ln) => {
         const first = ln.items[0],
           last = ln.items[ln.items.length - 1];
-        if (!first) return;
+        if (!first || CAP_OFF) return;
         const ba = clamp((st - s.at[first.i]) / 0.15); // a line's label appears with its first word
         if (ba <= 0) return;
         ctx.save();
@@ -6282,7 +6296,7 @@
     L.lines.forEach((ln, li) =>
       ln.items.forEach((it) => {
         const tw = (st - s.at[it.i]) * sa;
-        if (tw < 0) return;
+        if (tw < 0 || CAP_OFF) return;
         let sliceDx = 0,
           sc = 1,
           sy = 1,
@@ -6781,7 +6795,10 @@
           : s.type === "comment"
             ? "CALL TO ACTION"
             : "";
-    if (label && !s.clip && fx.labels !== false) {
+    /* over your own video the scene labels and @handle only show when you switch them on */
+    const showLabels =
+      fx.labels !== false && (!p.footage || p.footage.labels === true);
+    if (label && !s.clip && showLabels) {
       ctx.font = `700 24px ${FONT}`;
       const w = ctx.measureText(label).width + 40,
         e = easeOutCubic(clamp(stx / 0.35));
@@ -6798,7 +6815,7 @@
       ctx.fillText(label, 76, 97);
       ctx.restore();
     }
-    if (fx.labels !== false) {
+    if (showLabels) {
       ctx.font = `600 26px ${FONT}`;
       ctx.fillStyle = rgba(th.fg, 0.7);
       ctx.textAlign = "right";

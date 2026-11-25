@@ -2064,14 +2064,12 @@
         if (!box) return;
         if (u)
           box.querySelector(".tplskel") &&
-            box
-              .querySelector(".tplskel")
-              .replaceWith(
-                Object.assign(document.createElement("img"), {
-                  src: u,
-                  alt: "",
-                }),
-              );
+            box.querySelector(".tplskel").replaceWith(
+              Object.assign(document.createElement("img"), {
+                src: u,
+                alt: "",
+              }),
+            );
         await sleep(20);
       }
     })();
@@ -3114,6 +3112,10 @@
       fx: f.fx == null ? 0.5 : f.fx,
       fy: f.fy == null ? 0.4 : f.fy,
       scrim: f.scrim == null ? 20 : f.scrim,
+      capOff: f.capOff === true,
+      capX: f.capX == null ? null : f.capX,
+      capY: f.capY == null ? null : f.capY,
+      labels: f.labels === true,
       name: m.name,
     };
   };
@@ -3590,6 +3592,7 @@
           <p class="muted small">${sc.captions ? `${sc.captions.length} caption lines from your video's speech. Change the words in Scripts; they stay timed to the speech.` : "Write the captions from the speech in your video. It runs in this browser, so the sound is never uploaded. The first time it downloads a small speech model."}</p>
           <div class="row">${langSel("capLang", dis)}<button type="button" class="btn sm primary" id="capGo" ${dis}>${svg("mic", 14)} ${sc.captions ? "Generate again" : "Generate auto captions"}</button></div>
           <p class="small" id="capNote"></p>
+          <div class="switches"><label class="switch"><input type="checkbox" id="capShow" ${sc.footage.capOff ? "" : "checked"} ${dis}><span class="knob"></span><span>Show captions on the video</span></label></div>
           <div class="fxrow"><span>Caption position</span><div class="seg" id="capPos">${[
             ["top", "Top"],
             ["center", "Middle"],
@@ -3597,9 +3600,11 @@
           ]
             .map(
               ([k, l]) =>
-                `<button type="button" data-pos="${k}" class="${sc.style.fx.layout === k ? "on" : ""}" ${dis}>${l}</button>`,
+                `<button type="button" data-pos="${k}" class="${sc.footage.capY == null && sc.style.fx.layout === k ? "on" : ""}" ${dis}>${l}</button>`,
             )
-            .join("")}</div></div></div>`
+            .join("")}</div></div>
+          <div class="fxrow"><span>Place captions anywhere</span><span class="focus"><label>← →<input type="range" id="capX" min="10" max="90" value="${Math.round((sc.footage.capX == null ? 0.5 : sc.footage.capX) * 100)}" ${dis}></label><label>↑ ↓<input type="range" id="capY" min="8" max="92" value="${Math.round((sc.footage.capY == null ? { top: 0.16, center: 0.5, bottom: 0.8 }[sc.style.fx.layout] || 0.8 : sc.footage.capY) * 100)}" ${dis}></label></span></div>
+          <div class="switches"><label class="switch"><input type="checkbox" id="footLabels" ${sc.footage.labels ? "checked" : ""} ${dis}><span class="knob"></span><span>Show LINE labels and @handle</span></label></div></div>`
             : `<p class="muted small">Add your own video and the studio lays captions and see-through graphics over it, timed to your script. The result is as long as your video (up to 90 seconds) unless you add a voice-over.</p>`
         }
         <p class="muted small">Stored only in this browser: your video and your finished renders are kept on this device and never uploaded (they are lost if you clear this site's data). Press Download on a finished video to save a copy to your computer.</p>
@@ -3763,8 +3768,37 @@
         (b.onclick = () =>
           change(() => {
             sc.style.fx.layout = b.dataset.pos;
+            sc.footage.capX = sc.footage.capY = null; // a preset puts the captions back in a standard place
           })),
     );
+    const capShow = $("#capShow"),
+      capLab = $("#footLabels");
+    if (capShow)
+      capShow.onchange = () =>
+        change(() => {
+          sc.footage.capOff = !capShow.checked;
+        });
+    if (capLab)
+      capLab.onchange = () =>
+        change(() => {
+          sc.footage.labels = capLab.checked;
+        });
+    [
+      ["#capX", "capX"],
+      ["#capY", "capY"],
+    ].forEach(([sel, key]) => {
+      const r = $(sel);
+      if (r)
+        r.onchange = () =>
+          change(() => {
+            if (sc.footage.capX == null) sc.footage.capX = 0.5;
+            if (sc.footage.capY == null)
+              sc.footage.capY =
+                { top: 0.16, center: 0.5, bottom: 0.8 }[sc.style.fx.layout] ||
+                0.8;
+            sc.footage[key] = +r.value / 100;
+          });
+    });
     const cg = $("#capGo");
     if (cg)
       cg.onclick = async () => {

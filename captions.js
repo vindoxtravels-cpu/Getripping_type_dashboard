@@ -193,6 +193,104 @@
     });
     return out;
   }
+  /** Caption lines built from single words that each carry their own time, so a line shows when its words are said.
+   * A line ends at 5 words, at a full stop or comma, or at a pause. */
+  const LINE_WORDS = 5;
+  function wordLines(chunks, total) {
+    const ws = chunks
+      .map((c) => ({
+        w: String(c.text || "")
+          .replace(/\s+/g, " ")
+          .trim(),
+        a: c.timestamp && c.timestamp[0],
+        b: c.timestamp && c.timestamp[1],
+      }))
+      .filter((x) => x.w && !noise(x.w) && x.a != null)
+      .filter(
+        (x, i, all) =>
+          !(i >= 3 && [1, 2, 3].every((k) => all[i - k].w === x.w)), // one word said over and over is the model stuck
+      );
+    ws.forEach((x, i) => {
+      const nx = ws[i + 1];
+      if (x.b == null || x.b < x.a) x.b = nx ? nx.a : total;
+      if (nx && x.b > nx.a) x.b = Math.max(x.a + 0.05, nx.a); // words never overlap
+    });
+    const out = [];
+    let cur = [];
+    const flush = () => {
+      if (!cur.length) return;
+      out.push({
+        start: cur[0].a,
+        end: cur[cur.length - 1].b,
+        text: cur.map((x) => x.w).join(" "),
+      });
+      cur = [];
+    };
+    ws.forEach((x, i) => {
+      cur.push(x);
+      const nx = ws[i + 1],
+        gap = nx ? nx.a - x.b : 9;
+      if (
+        cur.length >= LINE_WORDS ||
+        gap > 0.55 ||
+        (cur.length >= 2 && /[.,;:!?।]$/.test(x.w))
+      )
+        flush();
+    });
+    flush();
+    return out;
+  }
+  /** The model's word times can be a second early or late next to a pause. Each line's start and end are moved onto the
+   * real sound: a line starts when the voice starts and ends when it stops. audio is 16 kHz mono. */
+  function snapLines(lines, audio) {
+    const HOP = 320, // 20 ms
+      n = Math.floor(audio.length / HOP);
+    if (n < 10 || !lines.length) return lines;
+    const env = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      let s = 0;
+      for (let j = i * HOP; j < (i + 1) * HOP; j += 4) s += audio[j] * audio[j];
+      env[i] = Math.sqrt(s / (HOP / 4));
+    }
+    const sorted = Float32Array.from(env).sort(),
+      loud = sorted[Math.floor(n * 0.9)],
+      thr = Math.max(0.004, loud * 0.12);
+    if (!(loud > 0.01)) return lines;
+    const voiced = (i) => i >= 0 && i < n && env[i] > thr,
+      at = (t) => Math.max(0, Math.min(n - 1, Math.round(t / 0.02)));
+    const out = lines.map((l) => {
+      let a = at(l.start),
+        b = at(l.end);
+      /* starts in silence: move to where the voice begins (within 2.5 s) */
+      if (!voiced(a) && !voiced(a + 1) && !voiced(a + 2)) {
+        for (let k = a; k < Math.min(n, a + 125, b); k++)
+          if (voiced(k) && voiced(k + 1) && voiced(k + 2)) {
+            a = k;
+            break;
+          }
+      }
+      /* ends in silence: move back to the last sound (within 2.5 s) */
+      if (!voiced(b) && !voiced(b - 1) && !voiced(b - 2)) {
+        for (let k = b; k > Math.max(a, b - 125); k--)
+          if (voiced(k) && voiced(k - 1) && voiced(k - 2)) {
+            b = k + 1;
+            break;
+          }
+      }
+      return Object.assign({}, l, {
+        start: a * 0.02,
+        end: Math.max(a * 0.02 + 0.2, b * 0.02),
+      });
+    });
+    /* keep the lines in order without overlap */
+    for (let i = 1; i < out.length; i++)
+      if (out[i].start < out[i - 1].end) {
+        const mid = (out[i].start + out[i - 1].end) / 2;
+        out[i - 1].end = Math.max(out[i - 1].start + 0.1, mid);
+        out[i].start = Math.max(out[i - 1].end, out[i].start);
+      }
+    return out;
+  }
   /** Timed caption lines for a video/audio file: [{ start, end, text }]. */
   async function transcribe(source, opt) {
     opt = opt || {};
@@ -209,18 +307,30 @@
     const asr = await getPipe(model, status);
     status("Listening to your video…");
     let res;
+    const args = {
+      chunk_length_s: 30,
+      stride_length_s: 5,
+      return_timestamps: true,
+    };
     try {
-      const args = {
-        chunk_length_s: 30,
-        stride_length_s: 5,
-        return_timestamps: true,
-      };
       args.no_repeat_ngram_size = 5; // stops the loop where the model repeats one word until the end
+      args.return_timestamps = "word"; // each word has its own time, so captions follow the voice
       if (!english) {
         args.task = opt.out === "english" ? "translate" : "transcribe"; // an English-only model takes no task
         if (L.whisper) args.language = L.whisper;
       }
-      res = await asr(audio, args);
+      try {
+        res = await asr(audio, args);
+        if (
+          !res ||
+          !(res.chunks || []).some((c) => c.timestamp && c.timestamp[0] != null)
+        )
+          throw new Error("no word times");
+      } catch (e1) {
+        /* a model without word times: fall back to a time for each phrase */
+        args.return_timestamps = true;
+        res = await asr(audio, args);
+      }
     } catch (e) {
       throw new CaptionError(
         "The speech model could not read that audio (" +
@@ -237,10 +347,19 @@
     const chunks = (res.chunks || []).map((k) =>
       latin ? Object.assign({}, k, { text: window.Indic.romanise(k.text) }) : k,
     );
-    const lines = toLines(
-      chunks.map((k) => Object.assign({}, k, { text: deLoop(k.text) })),
-      audio.length / 16000,
-    );
+    const byWord = args.return_timestamps === "word";
+    const lines = byWord
+      ? snapLines(
+          wordLines(
+            chunks.map((k) => Object.assign({}, k, { text: k.text })),
+            audio.length / 16000,
+          ),
+          audio,
+        )
+      : toLines(
+          chunks.map((k) => Object.assign({}, k, { text: deLoop(k.text) })),
+          audio.length / 16000,
+        );
     /* loudness of each line, ranked 0 to 1 against the others: used to pick bold or calm graphics */
     const rms = lines.map((l) => {
       const a = Math.floor(l.start * 16000),
@@ -288,6 +407,8 @@
     CaptionError,
     transcribe,
     toLines,
+    wordLines,
+    snapLines,
     timings,
   };
 })();
