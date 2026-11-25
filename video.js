@@ -5812,6 +5812,8 @@
 
   /* ---------- your own footage: plays underneath the whole video, the graphics sit on top of it ---------- */
   const FOOT = new Map();
+  let HOLD = false, // the preview is paused or being scrubbed: the footage stays on the exact frame
+    FOOT_SOUND = false; // the preview plays the footage's own sound
   function footEl(f) {
     let e = FOOT.get(f.url);
     if (!e) {
@@ -5887,7 +5889,18 @@
     ctx.fillStyle = mode === "full" && prevM === "full" ? "#000" : dark;
     ctx.fillRect(0, 0, W, H);
     const ready = v.readyState >= 2 && !v.seeking;
-    if (v.paused || v.ended) v.play().catch(() => {});
+    if (HOLD) {
+      /* paused or scrubbing: show exactly this frame */
+      if (!v.paused) v.pause();
+      if (!v.seeking && Math.abs(v.currentTime - want) > 0.02) {
+        try {
+          v.currentTime = want;
+        } catch (x) {
+          /* not seekable yet */
+        }
+      }
+    } else if (v.paused || v.ended) v.play().catch(() => {});
+    v.muted = !FOOT_SOUND || HOLD;
     /* stay in step with the clock without jumping: a little faster or slower for small drift, a seek only for big drift */
     let drift = want - v.currentTime;
     if (!f.keep && dur > 2 && drift < -dur / 2) drift += dur; // the clock wrapped round the end
@@ -5906,7 +5919,9 @@
         }
       }
     }
-    if (Math.abs(drift) > 0.45 || v.ended) {
+    if (HOLD) {
+      /* seeking is handled above */
+    } else if (Math.abs(drift) > 0.45 || v.ended) {
       if (!e.seekAt || performance.now() - e.seekAt > 800) {
         e.seekAt = performance.now();
         try {
@@ -5916,7 +5931,17 @@
         }
       }
     } else {
-      const r = drift > 0.12 ? 1.1 : drift < -0.12 ? 0.9 : 1;
+      const r = FOOT_SOUND
+        ? drift > 0.3
+          ? 1.05
+          : drift < -0.3
+            ? 0.95
+            : 1 // with sound on, speed changes are kept tiny so the voice does not warble
+        : drift > 0.12
+          ? 1.1
+          : drift < -0.12
+            ? 0.9
+            : 1;
       if (v.playbackRate !== r) v.playbackRate = r;
     }
     /* keep a recent picture: if the video stalls or seeks, this is shown instead of a black hole */
@@ -6866,39 +6891,174 @@
     }
   }
 
-  /* ---------- live preview (loops) ---------- */
-  function preview(canvas, p) {
+  /* ---------- live preview: plays, pauses and scrubs frame by frame; can play the video's own sound and the music ---------- */
+  function preview(canvas, p, o = {}) {
     canvas.width = W;
     canvas.height = H;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d"),
+      total = p.duration + 0.6, // a short gap, then it loops
+      FPS = 30;
     let raf = 0,
-      alive = true;
-    const t0 = performance.now();
-    let lastDraw = 0;
+      alive = true,
+      pos = o.start || 0, // where the video is, in seconds
+      playing = o.paused ? false : true,
+      lastNow = performance.now(),
+      lastDraw = 0,
+      dirty = true,
+      scrubbing = false,
+      ac = null,
+      tickCb = null;
+    const sound = { orig: !!o.orig, music: !!o.music };
+    const stopAudio = () => {
+      if (ac) {
+        try {
+          ac.close();
+        } catch (e) {
+          /* already closed */
+        }
+        ac = null;
+      }
+    };
+    /* the music (and a voice-over, if there is one) start from where the video is; the footage's own sound is its video element */
+    const startAudio = () => {
+      stopAudio();
+      FOOT_SOUND = sound.orig && !!p.footage;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC || !playing || scrubbing) return;
+      const wantMusic = sound.music,
+        wantVoice = !!o.audioBuffer;
+      if (!wantMusic && !wantVoice) return;
+      try {
+        ac = new AC();
+        if (ac.resume) ac.resume();
+        if (wantVoice) {
+          const s = ac.createBufferSource(),
+            g = ac.createGain();
+          s.buffer = o.audioBuffer;
+          g.gain.value = 1;
+          s.connect(g);
+          g.connect(ac.destination);
+          if (pos < o.audioBuffer.duration) s.start(0, pos);
+        }
+        if (wantMusic)
+          scheduleBeat(
+            ac,
+            ac.destination,
+            Math.max(3, p.duration - pos),
+            wantVoice || (sound.orig && p.footage) ? 0.05 : 0.16,
+            p.seed,
+            moodOf(p.theme, p.fx.mood),
+          );
+      } catch (e) {
+        stopAudio();
+      }
+    };
+    const emit = () => {
+      if (tickCb) tickCb(Math.min(pos, p.duration), playing);
+    };
     const loop = () => {
       if (!alive) return;
-      const now = performance.now();
-      if (p.footage && now - lastDraw < 30) {
+      const now = performance.now(),
+        dt = Math.min(0.5, (now - lastNow) / 1000); // a tab that was asleep does not leap ahead
+      lastNow = now;
+      if (playing && !scrubbing) {
+        pos += dt;
+        if (pos >= total) {
+          pos = 0; // loops
+          startAudio();
+        }
+        dirty = true;
+      }
+      /* with footage the picture is drawn about 33 times a second at most; paused, only when something changed */
+      if (p.footage ? now - lastDraw < 30 : false) {
+        raf = requestAnimationFrame(loop);
+        return;
+      }
+      if ((!playing || scrubbing) && !dirty && !(p.footage && now - lastDraw > 150)) {
         raf = requestAnimationFrame(loop);
         return;
       }
       lastDraw = now;
+      dirty = false;
+      HOLD = !playing || scrubbing;
       try {
-        draw(ctx, p, ((performance.now() - t0) / 1000) % (p.duration + 0.6));
+        draw(ctx, p, Math.min(pos, p.duration - 0.001));
       } catch (e) {
         if (!loop.warned) console.error("Preview frame failed:", e);
         loop.warned = true;
+      } finally {
+        HOLD = false;
       }
+      emit();
       raf = requestAnimationFrame(loop);
     };
+    FOOT_SOUND = sound.orig && !!p.footage;
     loop();
-    return {
+    if (playing && (sound.music || o.audioBuffer)) startAudio();
+    const api = {
       stop() {
         alive = false;
         cancelAnimationFrame(raf);
+        stopAudio();
+        FOOT_SOUND = false;
+        HOLD = false;
         footPause();
       },
+      duration: p.duration,
+      fps: FPS,
+      time: () => Math.min(pos, p.duration),
+      isPlaying: () => playing,
+      onTick(cb) {
+        tickCb = cb;
+        emit();
+      },
+      play() {
+        if (pos >= p.duration) pos = 0;
+        playing = true;
+        lastNow = performance.now();
+        dirty = true;
+        startAudio();
+        emit();
+      },
+      pause() {
+        playing = false;
+        stopAudio();
+        FOOT_SOUND = false;
+        dirty = true;
+        emit();
+      },
+      toggle() {
+        playing ? api.pause() : api.play();
+      },
+      /** Jump to a time. While scrubbing, sound waits until the scrub ends. */
+      seek(t, live) {
+        pos = Math.max(0, Math.min(p.duration - 0.001, t));
+        dirty = true;
+        scrubbing = !!live;
+        if (!live) {
+          lastNow = performance.now();
+          if (playing) startAudio();
+        } else {
+          stopAudio();
+          FOOT_SOUND = false;
+        }
+        emit();
+      },
+      /** One frame at a time (or a few seconds): pauses first. */
+      step(secs) {
+        if (playing) api.pause();
+        pos = Math.max(0, Math.min(p.duration - 0.001, pos + secs));
+        dirty = true;
+        emit();
+      },
+      setSound(next) {
+        if (next.orig != null) sound.orig = !!next.orig;
+        if (next.music != null) sound.music = !!next.music;
+        FOOT_SOUND = sound.orig && !!p.footage && playing && !scrubbing;
+        if (playing) startAudio();
+      },
     };
+    return api;
   }
 
   /* ---------- sound design (from the Motion Design skill's sound rules) ----------
@@ -7448,6 +7608,37 @@
     ];
     return c.find((m) => MediaRecorder.isTypeSupported(m)) || "";
   }
+  /** Mix all the sound of the video (its own sound, the voice-over, the graphic sounds and the music) into ONE buffer, ahead of
+   * time and faster than real time. The recording then only plays that one buffer, so nothing depends on dozens of sounds being
+   * started on time while the picture is being drawn: a busy or sleepy tab cannot drop the sound part-way through. */
+  async function bakeAudio(p, o, footBuf) {
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!OAC || p.duration > 420) return null;
+    const sr = 48000,
+      oc = new OAC(2, Math.ceil((p.duration + 0.5) * sr), sr),
+      dest = oc.destination;
+    if (o.audioBuffer) {
+      const s = oc.createBufferSource(),
+        g = oc.createGain();
+      s.buffer = o.audioBuffer;
+      g.gain.value = 1;
+      s.connect(g);
+      g.connect(dest);
+      s.start(0);
+    }
+    if (footBuf) footAudioStart(oc, dest, p, footBuf, !!o.audioBuffer);
+    if (p.fx.sfx || p.fx.gfxsfx > 0) scheduleCues(oc, dest, p);
+    if (o.music !== false)
+      scheduleBeat(
+        oc,
+        dest,
+        p.duration,
+        o.audioBuffer || (p.footage && p.footage.sound) ? 0.05 : 0.16,
+        p.seed,
+        moodOf(p.theme, p.fx.mood),
+      );
+    return await oc.startRendering();
+  }
   async function record(p, o = {}) {
     if (!supported())
       throw new Error(
@@ -7471,7 +7662,11 @@
         !!(p.footage && p.footage.sound),
       AC = window.AudioContext || window.webkitAudioContext;
     if (wantAudio && AC) {
-      ac = new AC();
+      try {
+        ac = new AC({ latencyHint: "playback" }); // bigger audio buffers: a busy page does not make the sound stutter
+      } catch (e) {
+        ac = new AC();
+      }
       if (ac.resume) await ac.resume();
       dest = ac.createMediaStreamDestination();
       dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
@@ -7489,6 +7684,15 @@
       ac && dest && p.footage && p.footage.sound
         ? await footAudioBuffer(ac, p)
         : null;
+    /* all the sound mixed ahead of time (falls back to starting every sound live if that is not possible) */
+    let baked = null;
+    if (ac && dest) {
+      try {
+        baked = await bakeAudio(p, o, footBuf);
+      } catch (e) {
+        baked = null;
+      }
+    }
     const mime = pickMime();
     const rec = new MediaRecorder(
       stream,
@@ -7552,18 +7756,27 @@
       }
       fe.v.play().catch(() => {});
     }
-    if (footBuf) footAudioStart(ac, dest, p, footBuf, !!voice);
-    if (voice) voice.start(); // same moment as the video clock
-    if (ac && dest && (p.fx.sfx || p.fx.gfxsfx > 0)) scheduleCues(ac, dest, p);
-    if (ac && dest && o.music !== false)
-      scheduleBeat(
-        ac,
-        dest,
-        p.duration,
-        o.audioBuffer || (p.footage && p.footage.sound) ? 0.05 : 0.16,
-        p.seed,
-        moodOf(p.theme, p.fx.mood),
-      );
+    let mix = null;
+    if (baked) {
+      mix = ac.createBufferSource();
+      mix.buffer = baked;
+      mix.connect(dest);
+      mix.start(); // the picture and the sound start together
+    } else {
+      if (footBuf) footAudioStart(ac, dest, p, footBuf, !!voice);
+      if (voice) voice.start(); // same moment as the video clock
+      if (ac && dest && (p.fx.sfx || p.fx.gfxsfx > 0))
+        scheduleCues(ac, dest, p);
+      if (ac && dest && o.music !== false)
+        scheduleBeat(
+          ac,
+          dest,
+          p.duration,
+          o.audioBuffer || (p.footage && p.footage.sound) ? 0.05 : 0.16,
+          p.seed,
+          moodOf(p.theme, p.fx.mood),
+        );
+    }
     const loop = () => {
       step();
       if (!finished) raf = requestAnimationFrame(loop);
@@ -7572,9 +7785,16 @@
     iv = setInterval(step, Math.floor(frameMs / 2)); // backup clock: keeps full frame rate when requestAnimationFrame is paused
     await stopped;
     stream.getTracks().forEach((tr) => tr.stop());
-    if (voice) {
+    if (voice && !baked) {
       try {
         voice.stop();
+      } catch (e) {
+        /* ended */
+      }
+    }
+    if (mix) {
+      try {
+        mix.stop();
       } catch (e) {
         /* ended */
       }

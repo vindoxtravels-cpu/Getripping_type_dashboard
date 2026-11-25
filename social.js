@@ -87,6 +87,21 @@
       );
     return url;
   }
+  /** Is video hosting switched on for this site? true / false, or null when it could not be checked. */
+  let hostSeen = null;
+  async function hostReady() {
+    if (hostSeen && Date.now() - hostSeen.at < 60000) return hostSeen.ok;
+    let ok = null;
+    try {
+      const r = await fetch(MEDIA, { cache: "no-store" }),
+        j = await r.json();
+      ok = r.ok && typeof j.ready === "boolean" ? j.ready : null;
+    } catch (e) {
+      ok = null;
+    }
+    hostSeen = { ok, at: Date.now() };
+    return ok;
+  }
   /** The finished video, put somewhere the networks can fetch it. */
   async function host(blob, ext) {
     let res;
@@ -264,6 +279,7 @@
     accountsOf,
     connectLink,
     host,
+    hostReady,
     publish,
   };
 })();

@@ -242,14 +242,14 @@ async function hfRelay(req, url) {
 
 /* A finished video needs a public link before Instagram, LinkedIn or Facebook will fetch it. POST /api/media stores it
  * in the MEDIA bucket (when one is bound) for a few days and answers with its link; GET /m/<id> serves it back. */
-const MEDIA_MAX = 60 * 1024 * 1024,
+const MEDIA_MAX = 100 * 1024 * 1024,
   MEDIA_DAYS = 7;
 const mediaCors = (req) => {
   const o = req.headers.get("origin") || "";
   return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o)
     ? {
         "access-control-allow-origin": o,
-        "access-control-allow-methods": "POST, OPTIONS",
+        "access-control-allow-methods": "GET, POST, OPTIONS",
         "access-control-allow-headers": "content-type",
         vary: "origin",
       }
@@ -259,6 +259,17 @@ async function mediaUpload(req, url, env) {
   const cors = mediaCors(req);
   if (req.method === "OPTIONS")
     return new Response(null, { status: 204, headers: cors });
+  /* GET tells the page whether posting to networks can work at all, before anything is scheduled */
+  if (req.method === "GET")
+    return new Response(
+      JSON.stringify({ ready: !!env.MEDIA, maxMB: MEDIA_MAX / 1048576 }),
+      {
+        headers: Object.assign(
+          { "content-type": "application/json", "cache-control": "no-store" },
+          cors,
+        ),
+      },
+    );
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
   const origin = req.headers.get("origin");
   if (origin !== url.origin && !cors["access-control-allow-origin"])
@@ -276,7 +287,10 @@ async function mediaUpload(req, url, env) {
     return json({ error: "Only video files can be uploaded." }, 415);
   const len = +req.headers.get("content-length") || 0;
   if (!len || len > MEDIA_MAX)
-    return json({ error: "The video is larger than 60 MB." }, 413);
+    return json(
+      { error: "The video is larger than " + MEDIA_MAX / 1048576 + " MB." },
+      413,
+    );
   const id =
     crypto.randomUUID().replace(/-/g, "") +
     (type === "video/webm" ? ".webm" : ".mp4");

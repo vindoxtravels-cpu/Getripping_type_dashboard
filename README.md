@@ -287,6 +287,7 @@ After a video is rendered, **Post or schedule** appears. Studio asks you to conn
 - The finished video is uploaded to this site for a temporary public link (7 days), because the networks fetch the video from a link. This needs a storage bucket bound to the Worker as `MEDIA` (see below). The link is never listed anywhere.
 - Instagram posts a reel, LinkedIn a video post, Facebook a video on a Page you manage, and X a post with the caption and the video link (X's tools can't take a video file here). LinkedIn, Facebook and Instagram need MP4; if your browser saved WebM, only X is offered.
 - Scheduled posts are sent by Studio at their time **while it is open in your browser** (it checks every 30 s). Posts more than 6 hours late are marked Missed and wait for you to press Try again. Each network's result is kept, and Try again only repeats the ones that failed.
+- Schedule with no network picked saves the slot in the calendar as a **reminder**: Studio shows a message (and a browser notification if you allow it) when the time comes. Changing the date or time of a Failed or Missed post puts it back to Scheduled. Before you schedule, the dialog checks that video hosting is on and warns if it is not (`GET /api/media`). Videos up to 100 MB can be hosted.
 
 To turn on video hosting, create the bucket once and bind it in `wrangler.jsonc`:
 
@@ -365,3 +366,8 @@ The Motion graphics style also adopts the skill's sound rules: a **Sound design*
 Auto captions now use a time for every word, not one time for a whole phrase, so a line shows when its words are said (5 words at most, cut at a pause or a full stop). Each line is then moved onto the real sound: it starts when the voice starts and ends when it stops. On a 100-second test with ten sentences, every line started within 0.1 s of the voice (before, a line could show 2 s late). The video also stays within 0.45 s of the captions' clock while playing.
 
 Over your own video you can turn captions off, choose Top / Middle / Bottom, or place them anywhere with the two sliders. The `LINE 19` label and `@handle` no longer show on your own video unless you switch them on.
+
+
+## Play, scrub and listen in the Studio
+
+Under the live preview there is a player: a scrubber, play/pause, one frame back or forward (hold the button to keep going, faster the longer you hold), and 5 seconds back or forward. Paused or scrubbing, your own video stays on the exact frame. Two switches play sound while you work: **Original audio** (your video's own sound) and **Music** (the background beat). A voice-over, if you made one, plays with them. Graphic sounds are only in the finished video.

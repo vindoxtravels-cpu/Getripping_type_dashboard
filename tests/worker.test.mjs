@@ -295,11 +295,11 @@ r = await media("/api/media", {
   headers: {
     origin: "https://studio.test",
     "content-type": "video/mp4",
-    "content-length": String(70 * 1024 * 1024),
+    "content-length": String(120 * 1024 * 1024),
   },
   body: "x",
 });
-check("a video over 60 MB is refused", r.status === 413);
+check("a video over 100 MB is refused", r.status === 413);
 r = await media("/api/media", {
   method: "POST",
   headers: {
@@ -330,6 +330,18 @@ r = await media(
 check(
   "without a storage bucket it says so instead of failing",
   r.status === 501,
+);
+r = await media("/api/media", {}, undefined);
+let probe = await r.json();
+check(
+  "the page can ask whether video hosting is on (yes)",
+  r.status === 200 && probe.ready === true && probe.maxMB === 100,
+);
+r = await media("/api/media", {}, { ASSETS: {} });
+probe = await r.json();
+check(
+  "the page can ask whether video hosting is on (no)",
+  r.status === 200 && probe.ready === false,
 );
 const key = Object.keys([...bucket.keys()]).length && [...bucket.keys()][0];
 bucket.get(key).o.customMetadata.exp = String(Date.now() - 1000);

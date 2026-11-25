@@ -4337,3 +4337,50 @@ html {
   flex: 1;
   accent-color: var(--violet);
 }
+
+/* ---------- preview player: scrub, step frames, hear the sound ---------- */
+.pvbar {
+  margin-top: 12px;
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+}
+.pvbar input[type="range"] {
+  width: 100%;
+  accent-color: var(--ac, #8b5cf6);
+}
+.pvrow {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+}
+.pvb {
+  min-width: 38px;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+  font: 600 12px var(--mono, monospace);
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+.pvb:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.pvb.main {
+  min-width: 48px;
+  background: var(--ac, #8b5cf6);
+  border-color: transparent;
+  color: #fff;
+}
+.pvsound {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  justify-content: center;
+  font-size: 12.5px;
+}

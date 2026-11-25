@@ -848,6 +848,92 @@
         : [];
     });
 
+  /* ---------- the preview player: play, pause, scrub, step frame by frame, hear the original audio or the music ---------- */
+  const PVSND = { orig: false, music: false };
+  const clock = (t) => {
+    const m = Math.floor(t / 60),
+      s = t - m * 60;
+    return `${m}:${s < 10 ? "0" : ""}${s.toFixed(1)}`;
+  };
+  function bindPlayer(pv) {
+    const seek = $("#pvSeek"),
+      pl = $("#pvPlay"),
+      tm = $("#pvTime");
+    if (!seek || !pl) return;
+    const PAUSE =
+      '<svg class="i" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>';
+    let drag = false,
+      lastTxt = "",
+      lastState = null;
+    pv.onTick((t, playing) => {
+      if (!drag) seek.value = Math.round((t / pv.duration) * 1000);
+      if (playing !== lastState) {
+        lastState = playing;
+        pl.innerHTML = playing ? PAUSE : svg("play", 18);
+        pl.title = playing ? "Pause" : "Play";
+      }
+      const txt = `${clock(t)} / ${mmss(pv.duration)} · frame ${Math.round(t * pv.fps)}`;
+      if (txt !== lastTxt) {
+        lastTxt = txt;
+        tm.textContent = txt;
+      }
+    });
+    pl.onclick = () => pv.toggle();
+    seek.oninput = () => {
+      drag = true;
+      pv.seek((seek.value / 1000) * pv.duration, true);
+    };
+    seek.onchange = () => {
+      drag = false;
+      pv.seek((seek.value / 1000) * pv.duration, false);
+    };
+    $$("#pvbar [data-pvj]").forEach(
+      (b) => (b.onclick = () => pv.seek(pv.time() + +b.dataset.pvj, false)),
+    );
+    /* one frame per press; held down it keeps going, faster the longer it is held */
+    $$("#pvbar [data-pvf]").forEach((b) => {
+      let to = 0,
+        iv = 0;
+      const stop = () => {
+        clearTimeout(to);
+        clearInterval(iv);
+      };
+      b.onpointerdown = (e) => {
+        e.preventDefault();
+        stop();
+        const d = +b.dataset.pvf,
+          t0 = performance.now();
+        pv.step(d / pv.fps);
+        to = setTimeout(() => {
+          iv = setInterval(() => {
+            const held = performance.now() - t0;
+            pv.step((d * (held > 1800 ? 6 : held > 1000 ? 3 : 1)) / pv.fps);
+          }, 70);
+        }, 350);
+      };
+      ["pointerup", "pointerleave", "pointercancel", "blur"].forEach(
+        (ev) => (b["on" + ev] = stop),
+      );
+      b.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          pv.step(+b.dataset.pvf / pv.fps);
+        }
+      };
+    });
+    const bindSnd = (id, key) => {
+      const c = $(id);
+      if (!c) return;
+      c.onchange = () => {
+        PVSND[key] = c.checked;
+        pv.setSound({ [key]: c.checked });
+        if (c.checked && !pv.isPlaying()) pv.play();
+      };
+    };
+    bindSnd("#pvOrig", "orig");
+    bindSnd("#pvMus", "music");
+  }
+
   /* ---------- shell ---------- */
   let previews = [];
   const stopPreviews = () => {
@@ -3446,6 +3532,25 @@
   <div class="studio">
     <div class="stage-phone">
       <div class="phone"><canvas id="pv" width="720" height="1280"></canvas><span class="phone-badge">${running ? "RENDERING" : "LIVE PREVIEW"}</span></div>
+      ${
+        running
+          ? ""
+          : `<div class="pvbar" id="pvbar">
+        <input type="range" id="pvSeek" min="0" max="1000" value="0" step="1" aria-label="Scrub through the video">
+        <div class="pvrow">
+          <button type="button" class="pvb" data-pvj="-5" title="Back 5 seconds">−5s</button>
+          <button type="button" class="pvb" data-pvf="-1" title="One frame back. Hold to run backwards.">◀▏</button>
+          <button type="button" class="pvb main" id="pvPlay" aria-label="Play or pause"></button>
+          <button type="button" class="pvb" data-pvf="1" title="One frame forward. Hold to run forwards.">▕▶</button>
+          <button type="button" class="pvb" data-pvj="5" title="Forward 5 seconds">+5s</button>
+        </div>
+        <span class="mini" id="pvTime">0:00 / ${mmss(p.duration)}</span>
+        <div class="pvsound">
+          ${p.footage ? `<label class="switch"><input type="checkbox" id="pvOrig" ${PVSND.orig ? "checked" : ""}><span class="knob"></span><span>Original audio</span></label>` : ""}
+          <label class="switch"><input type="checkbox" id="pvMus" ${PVSND.music ? "checked" : ""}><span class="knob"></span><span>${svg("music", 14)} Music</span></label>
+        </div>
+      </div>`
+      }
       <p class="mini">${mmss(p.duration)} · 9:16 · 720×1280</p>
     </div>
     <div class="studio-col">
@@ -3659,7 +3764,15 @@
       }</section>
     </div>
   </div>`;
-    if (!running) previews.push(RV.preview($("#pv"), p));
+    if (!running) {
+      const pv = RV.preview($("#pv"), p, {
+        orig: PVSND.orig,
+        music: PVSND.music,
+        audioBuffer: vo ? vo.buffer : null,
+      });
+      previews.push(pv);
+      bindPlayer(pv);
+    }
     const change = (fn) => {
       fn();
       invalidate(sc);
@@ -4856,6 +4969,7 @@
       pd.onchange = () => {
         if (!pd.value) return;
         sel.date = pd.value;
+        rearm(sel);
         S.weekOffset = weekOf(sel.date);
         save();
         viewCalendar();
@@ -4864,6 +4978,7 @@
       pt.onchange = () => {
         if (pt.value) {
           sel.time = pt.value;
+          rearm(sel);
           save();
           viewCalendar();
         }
@@ -5031,10 +5146,42 @@
   }
   let dueBusy = false;
   /** Posts that have come due. Runs every half minute while Studio is open, and once when it opens. */
+  /** A post that was failed or missed goes back to waiting when its date or time is changed. */
+  function rearm(p) {
+    if ((p.status === "failed" || p.status === "missed") && p.platforms && p.platforms.length) {
+      p.status = "scheduled";
+      p.error = "";
+    }
+    p.reminded = false;
+  }
   async function runDue() {
     if (dueBusy || !S.posts) return;
     const now = Date.now(),
-      due = S.posts.filter(
+      dueAt = (p) => new Date(p.date + "T" + (p.time || "08:00")).getTime();
+    /* a slot saved without a network: Studio cannot post it, so it tells you when the time has come */
+    const rem = S.posts.filter(
+      (p) =>
+        p.status === "scheduled" &&
+        !(p.platforms && p.platforms.length) &&
+        !p.reminded &&
+        dueAt(p) <= now &&
+        now - dueAt(p) < 6 * 36e5,
+    );
+    rem.forEach((p) => {
+      p.reminded = true;
+      toast(`Time to post “${p.title}”`);
+      try {
+        if (window.Notification && Notification.permission === "granted")
+          new Notification("Time to post", { body: p.title });
+      } catch (e) {
+        /* notifications not available */
+      }
+    });
+    if (rem.length) {
+      save();
+      if (onStage("calendar")) viewCalendar();
+    }
+    const due = S.posts.filter(
         (p) =>
           p.status === "scheduled" &&
           p.platforms &&
@@ -5112,6 +5259,10 @@
       }
       if (SH && shd.open) drawShare();
     }
+    if (SH && videoOf(sc)) {
+      SH.host = await Social.hostReady();
+      if (SH && shd.open) drawShare();
+    }
   }
   function drawShare() {
     if (!SH) return;
@@ -5164,10 +5315,11 @@
       <div class="lab">Where to post</div>
       ${signed ? "" : `<div class="state">${svg("link", 16)}<div><b>Sign in with Composio</b><span>Composio connects your Instagram, LinkedIn, Facebook and X accounts. You sign in once; Studio never sees your passwords.</span></div></div><button type="button" class="btn primary wide" id="shSign">${svg("link", 16)} Sign in with Composio</button>`}
       ${signed ? `<div class="shnets">${rows}</div><div class="row"><button type="button" class="linkbtn" id="shCheck">I connected one: check again</button></div>` : ""}
+      ${SH.host === false ? `<p class="warn small">Video hosting is not switched on for this site yet, so Instagram, LinkedIn and Facebook cannot fetch the video and a post to them would fail. Choose Schedule without picking a network to save it in the calendar as a reminder.</p>` : ""}
       ${SH.info ? `<p class="small okline">${esc(SH.info)}</p>` : ""}
       <label>Caption<textarea id="shCap" rows="5" maxlength="2200">${esc(SH.caption)}</textarea></label>
       <div class="seg" id="shMode"><button type="button" data-m="now" class="${SH.mode === "now" ? "on" : ""}">Post now</button><button type="button" data-m="later" class="${SH.mode === "later" ? "on" : ""}">Schedule</button></div>
-      ${SH.mode === "later" ? `<div class="row"><label style="flex:1">Date <input id="shDate" type="date" value="${SH.date}"></label><label style="flex:1">Time <input id="shTime" type="time" value="${SH.time}"></label></div><p class="muted small">Studio sends it at that time while it is open in your browser. If it is closed then, it asks you next time.</p>` : ""}
+      ${SH.mode === "later" ? `<div class="row"><label style="flex:1">Date <input id="shDate" type="date" min="${ymd(new Date())}" value="${SH.date}"></label><label style="flex:1">Time <input id="shTime" type="time" value="${SH.time}"></label></div><p class="muted small">${SH.sel.size ? "Studio sends it at that time while it is open in your browser. If it is closed then, it asks you next time." : "No network picked: it is saved in the calendar as a reminder, and Studio tells you when the time comes."} Your time zone: ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone || "this device")}.</p>` : ""}
       <p class="small ${SH.bad ? "bad" : "okline"}" id="shMsg">${esc(SH.msg)}</p>
       <div class="row end"><button type="button" class="btn ghost" id="shCancel">Close</button><button type="button" class="btn primary" id="shGo" ${SH.busy ? "disabled" : ""}>${SH.busy ? "Working…" : SH.mode === "now" ? "Post now" : "Schedule"}</button></div>`;
     $("#shX").onclick = $("#shCancel").onclick = () => shd.close();
@@ -5191,6 +5343,10 @@
         (c.onchange = () => {
           if (c.checked) SH.sel.add(c.dataset.net);
           else SH.sel.delete(c.dataset.net);
+          if (SH.mode === "later") {
+            keepCap(); // the note under the time depends on whether a network is picked
+            drawShare();
+          }
         }),
     );
     $$("#shareDlg [data-acc]").forEach(
@@ -5244,7 +5400,7 @@
     const dt = $("#shDate"),
       tm = $("#shTime");
     if (dt) dt.onchange = () => (SH.date = dt.value);
-    if (tm) tm.onchange = () => (SH.time = tm.value || "08:00");
+    if (tm) tm.onchange = () => (SH.time = tm.value);
     $("#shGo").onclick = async () => {
       keepCap();
       const nets = [...SH.sel].filter(
@@ -5252,36 +5408,58 @@
           Social.accountsOf(Social.PLATFORMS.find((p) => p.id === n).toolkit)
             .length,
       );
-      if (!nets.length) {
-        SH.msg =
-          "Pick at least one network. Connect one above if none is listed.";
+      const fail = (m) => {
+        SH.msg = m;
         SH.bad = true;
         drawShare();
-        return;
-      }
-      if (!SH.caption.trim()) {
-        SH.msg = "Write a caption first.";
-        SH.bad = true;
-        drawShare();
-        return;
-      }
-      if (SH.mode === "later" && !SH.date) {
-        SH.msg = "Pick a date.";
-        SH.bad = true;
-        drawShare();
-        return;
-      }
-      if (
-        SH.mode === "later" &&
-        new Date(SH.date + "T" + (SH.time || "08:00")).getTime() <
+      };
+      if (SH.mode === "later") {
+        if (!SH.date) return fail("Pick a date.");
+        if (!SH.time) return fail("Pick a time.");
+        if (
+          new Date(SH.date + "T" + SH.time).getTime() <
           Date.now() - 60000
-      ) {
-        SH.msg =
-          "That time has already passed. Pick a later one, or choose Post now.";
-        SH.bad = true;
-        drawShare();
+        )
+          return fail(
+            "That time has already passed. Pick a later one, or choose Post now.",
+          );
+      }
+      if (!nets.length) {
+        if (SH.mode !== "later")
+          return fail(
+            "Pick at least one network. Connect one above if none is listed.",
+          );
+        /* no network picked: keep the slot in the calendar as a reminder */
+        ensurePosts();
+        const r = {
+          id: uid(),
+          scriptId: sc.id,
+          title: sc.title,
+          date: SH.date,
+          time: SH.time,
+          status: "scheduled",
+          feed: true,
+          trial: false,
+          caption: SH.caption,
+        };
+        S.posts.push(r);
+        S.selPost = r.id;
+        S.weekOffset = weekOf(r.date);
+        save();
+        shd.close();
+        try {
+          if (window.Notification && Notification.permission === "default")
+            Notification.requestPermission();
+        } catch (e) {
+          /* notifications not available */
+        }
+        toast(
+          `Saved for ${DAY_NAMES[parseDay(r.date).getDay()]} ${time12(r.time)} as a reminder`,
+        );
+        go(3);
         return;
       }
+      if (!SH.caption.trim()) return fail("Write a caption first.");
       ensurePosts();
       const accounts = {};
       nets.forEach((n) => (accounts[n] = SH.acct[n]));
