@@ -870,6 +870,7 @@
     fx.gfxsfx = r.gfxsfx;
     if (r.graphic) fx.graphic = r.graphic;
     fx.alternate = !!r.alternate;
+    if (r.captionBox) fx.capbox = true;
     if (r.theme && themeByName(r.theme)) sc.style.theme = r.theme;
     if (r.captionPos) {
       if (sc.footage) {
@@ -2883,7 +2884,12 @@
   async function ensureClips(sc) {
     await ClipStore.list();
     const ids = [
-      ...new Set((sc.clips || []).filter(Boolean).map((x) => x.clip)),
+      ...new Set(
+        (sc.clips || [])
+          .filter(Boolean)
+          .map((x) => x.clip)
+          .concat(sc.presenter && sc.presenter.on ? keywordClips(sc).filter(Boolean).map((x) => x.clip) : []),
+      ),
     ];
     const before = ids.filter((id) => ClipStore.urlOf(id)).length;
     await ClipStore.ensure(ids);
@@ -2919,6 +2925,9 @@
         score -= (used[c.id] || 0) * 1.5;
         if (c.id === last && lib.length > 1) score -= 1;
         return { c, score };
+      });
+      scored.forEach((x) => {
+        if (x.c.id === last) x.score -= 2; // not the same clip twice in a row
       });
       scored.sort((x, y) => y.score - x.score);
       const pick = scored[0].c,
@@ -3417,6 +3426,33 @@
       name: m.name,
     };
   };
+  /** The presenter clip for each scene: only the scenes the plan wants one in (all of them without a plan), a different clip from the one before. */
+  function presenterFor(sc) {
+    const P = sc.presenter;
+    if (!P || !P.on) return null;
+    const picks = sc.clips && sc.clips.some(Boolean) ? sc.clips : keywordClips(sc);
+    if (!picks || !picks.length) return null;
+    const spoken = sc.blocks.map((b, i) => (b.text.trim() ? i : -1)).filter((i) => i >= 0),
+      bp = sc.blueprint && sc.blueprint.scenes.length === spoken.length ? sc.blueprint.scenes : null;
+    return sc.blocks.map((b, i) => {
+      const a = picks[i],
+        n = spoken.indexOf(i),
+        ch = bp && n >= 0 ? bp[n].character : null;
+      if (!b.text.trim() || !a || !a.clip || (bp && !(ch && ch.use))) return null;
+      const m = clipMetas().find((c) => c.id === a.clip),
+        url = m ? ClipStore.urlOf(m.id) : "";
+      if (!m || !url) return null;
+      const usable = ClipStore.usable(m),
+        first = ClipStore.first(m);
+      return {
+        url,
+        id: m.id,
+        usable,
+        start: Math.min(Math.max(a.start || 0, first), Math.max(first, usable - 2)),
+        side: ch && ["left", "right", "center"].includes(ch.position) ? ch.position : P.side || "right",
+      };
+    });
+  }
   const planFor = (sc) => {
     const vo = VO.get(sc.id),
       foot = footageFor(sc),
@@ -3460,6 +3496,7 @@
     const caps = lines ? Captions.timings(lines, foot.duration) : null;
     return RV.plan(scp, {
       clips: foot ? null : clipPlanFor(sc),
+      pres: presenterFor(sc),
       footage: foot,
       timings: caps,
       energies:
@@ -3955,6 +3992,15 @@
       <section class="panel director">
         <div class="ph"><h3>${svg("wand", 17)} AI director</h3>${ai ? `<button type="button" class="btn primary" id="direct" ${dis}>${svg("sparkles", 16)} Direct with Claude</button>` : `<button type="button" class="btn" id="direct">${svg("key", 16)} Connect Claude</button>`}</div>
         <p class="muted">${ai ? "Claude reads your script and picks an icon and highlighted words for every scene, plus the style, pace and effects." : "Without Claude connected, Studio still picks icons from keywords. Connect Claude (sign in with your account, or add an API key) and it directs every scene, imports scripts from reels and writes new ones from your best performers."}</p>
+        <div class="fxrow"><span>Presenter in the corner</span><div class="seg" id="presSeg">${[
+          ["off", "Off"],
+          ["right", "Right"],
+          ["left", "Left"],
+          ["center", "Centre"],
+        ]
+          .map(([k, l]) => `<button type="button" data-pres="${k}" class="${(k === "off" ? !(sc.presenter && sc.presenter.on) : sc.presenter && sc.presenter.on && sc.presenter.side === k) ? "on" : ""}" ${dis}>${l}</button>`)
+          .join("")}</div></div>
+        <p class="muted small">${clipMetas().length ? "Puts one of your cartoon clips in a corner on the scenes the plan wants it (all scenes without a plan), a different clip each time." : "Add cartoon clips in the Clips box first; the presenter is one of them."}</p>
         <div class="refrow"><label class="btn sm filebtn">${svg("film2", 14)} ${REFS.has(sc.id) || sc.refNote ? "Replace reference video" : "Add a reference video"}<input type="file" id="refFile" accept="video/*" hidden ${dis}></label>${REFS.has(sc.id) || sc.refNote ? `<span class="chip">${esc(sc.refName || "reference")}</span><button type="button" class="linkbtn danger" id="refClear">Remove</button>` : '<span class="muted small">Claude watches it and matches its motion and look.</span>'}</div>
         ${sc.styleNote ? `<p class="small okline">${svg("sparkles", 14)} ${esc(sc.styleNote)}</p>` : ""}
         ${sc.refStyle ? refStylePanel(sc, dis) : ""}
@@ -4541,6 +4587,17 @@
           toast(err.message);
         }
       };
+    $$("#presSeg [data-pres]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          const k = b.dataset.pres;
+          sc.presenter = k === "off" ? { on: false, side: "right" } : { on: true, side: k };
+          invalidate(sc);
+          save();
+          ensureClips(sc).then(() => viewProduction());
+          viewProduction();
+        }),
+    );
     const ra = $("#refApply");
     if (ra)
       ra.onclick = async () => {

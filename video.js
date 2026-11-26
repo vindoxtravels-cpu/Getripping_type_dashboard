@@ -19,6 +19,8 @@
     T("Minimal", "#f6f6f3", "#161616", "#e4572e", "#161616", "dots", {
       look: "minimal",
     }),
+    /* deep purple with light rays; with Alternate on, every other scene turns light, like an explainer reel */
+    T("Explainer", "#3b1f8f", "#f2f8e0", "#ff5a7e", "#c6ff5a", "rays"),
     T("Stick Humour", "#1b1f3a", "#ffd93b", "#ff5a5f", "#22d3ee", "dots", {
       face: ["900", FONT],
     }),
@@ -162,6 +164,7 @@
       name: "Explainer",
       hint: "Teach one idea step by step",
       themes: [
+        "Explainer",
         "Terminal",
         "Sticky Notes",
         "Whiteboard",
@@ -351,6 +354,7 @@
     ["vhs", "VHS tape"],
     ["scratch", "Film scratches"],
     ["alternate", "Alternate light and dark"],
+    ["capbox", "Caption in a white box"],
     ["labels", "Scene labels and @handle"],
     ["progress", "Progress bar"],
     ["sfx", "Sound design"],
@@ -382,6 +386,7 @@
     sfx: false,
     gfxsfx: 0,
     alternate: false,
+    capbox: false,
     clipfit: "crop",
     outline: false,
   };
@@ -735,6 +740,7 @@
         dur: Math.max(1.5, ws.length / wps + 0.5),
         motif,
         clip: o.clips && o.clips[b.i] && o.clips[b.i].url ? o.clips[b.i] : null,
+        pres: o.pres && o.pres[b.i] && o.pres[b.i].url ? o.pres[b.i] : null, // a presenter clip in the corner for this scene
         emph: new Set((d.emphasis || []).map((x) => wordKey(String(x)))),
       };
     });
@@ -1012,6 +1018,36 @@
         }
         ctx.restore();
         break;
+      case "rays": {
+        /* light rays turning slowly from the top of the screen, with a few drifting rings */
+        ctx.save();
+        ctx.translate(W / 2, H * 0.3);
+        const n = 14,
+          rot = t * 0.05;
+        for (let i = 0; i < n; i++) {
+          const a0 = rot + (i / n) * Math.PI * 2,
+            a1 = a0 + (Math.PI * 2) / n / 2;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(a0) * 1600, Math.sin(a0) * 1600);
+          ctx.lineTo(Math.cos(a1) * 1600, Math.sin(a1) * 1600);
+          ctx.closePath();
+          ctx.fillStyle = rgba(th.fg, light ? 0.07 : 0.06);
+          ctx.fill();
+        }
+        ctx.restore();
+        for (let k = 0; k < 7; k++) {
+          const x = W * frac(k * 0.37 + p.seed * 0.0007),
+            y = H * (0.1 + 0.8 * frac(k * 0.61 + 0.3 + t * 0.012 * (k % 2 ? 1 : -1))),
+            r = 16 + (k % 3) * 10;
+          ctx.strokeStyle = rgba(th.fg, 0.12);
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, 6.3);
+          ctx.stroke();
+        }
+        break;
+      }
       case "dots":
         for (let y = 24; y < H; y += 48)
           for (let x = 24; x < W; x += 48) {
@@ -5312,7 +5348,14 @@
     if (!s.text.trim()) return; // nothing said yet (captions not written): just the video
     ctx.save();
     const fmode = p.footage ? s.footMode || "full" : null;
-    if (fmode === "card") {
+    if (p.fx.capbox && !p.footage) {
+      /* the box takes the lower part of the screen: the graphics are fitted into the space above it */
+      const top = 150,
+        k = Math.min(1.1, (H * 0.66 - 105 - top) / 560);
+      ctx.translate(W / 2, top);
+      ctx.scale(k, k);
+      ctx.translate(-W / 2, -490);
+    } else if (fmode === "card") {
       /* graphics in the space above the video card */
       const c = footCard(p.footage),
         top = 110,
@@ -5810,6 +5853,80 @@
     CLIPV.clear();
   };
 
+  /* ---------- a presenter: one of your cartoon clips in a corner, in for the scenes that need it ---------- */
+  const PRESV = new Map(),
+    PRES_ON = new Set();
+  function presEl(c) {
+    let v = PRESV.get(c.url);
+    if (!v) {
+      v = document.createElement("video");
+      v.muted = true;
+      v.defaultMuted = true;
+      v.playsInline = true;
+      v.preload = "auto";
+      v.loop = false;
+      v.src = c.url;
+      PRESV.set(c.url, v);
+    }
+    return v;
+  }
+  /** The presenter for this scene: pops in, bobs a little, drops out. Never over the caption box. */
+  function drawPresenter(ctx, s, st) {
+    const c = s.pres;
+    if (!c) return;
+    const v = presEl(c);
+    PRES_ON.add(v);
+    const kin = easeOutBack(clamp(st / 0.45)),
+      kout = clamp((st - (s.dur - 0.25)) / 0.25),
+      k = kin * (1 - kout);
+    if (k <= 0.02 || v.readyState < 2) return;
+    const span = Math.max(0.5, (c.usable || v.duration || 5) - (c.start || 0) - 0.1),
+      want = (c.start || 0) + (st % span);
+    if (Math.abs(v.currentTime - want) > 0.4 && !v.seeking) {
+      try {
+        v.currentTime = want;
+      } catch (e) {
+        /* not seekable yet */
+      }
+    }
+    if (v.paused) v.play().catch(() => {});
+    const size = 300,
+      side = c.side || "right",
+      cx = side === "left" ? 36 + size / 2 : side === "center" ? W / 2 : W - 36 - size / 2,
+      cy = H - 48 - size / 2 + (1 - Math.min(1, kin)) * size * 0.7 + Math.sin(st * 2.4) * 4,
+      r = (size / 2) * Math.max(0.01, k);
+    const vw = v.videoWidth || 720,
+      vh = v.videoHeight || 1280,
+      sc = Math.max((r * 2) / vw, (r * 2) / vh);
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,.35)";
+    ctx.shadowBlur = 26;
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 7, 0, 6.3);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, 6.3);
+    ctx.clip();
+    ctx.drawImage(v, cx - (vw * sc) / 2, cy - (vh * sc) / 2 - r * 0.12, vw * sc, vh * sc);
+    ctx.restore();
+  }
+  const presEnd = () => {
+    PRESV.forEach((v) => {
+      if (!PRES_ON.has(v) && !v.paused) v.pause();
+    });
+    PRES_ON.clear();
+  };
+  const presRelease = () => {
+    PRESV.forEach((v) => {
+      v.pause();
+      v.removeAttribute("src");
+      v.load();
+    });
+    PRESV.clear();
+  };
+
   /* ---------- your own footage: plays underneath the whole video, the graphics sit on top of it ---------- */
   const FOOT = new Map();
   let HOLD = false, // the preview is paused or being scrubbed: the footage stays on the exact frame
@@ -6097,6 +6214,7 @@
     } finally {
       p.theme = real; // a scene may have drawn with swapped colours
       clipsEnd();
+      presEnd();
       footSweep();
     }
   }
@@ -6127,6 +6245,12 @@
     } else if (fm === "graphics") {
       TOP_LAYOUT = true;
       BOTTOM_LAYOUT = false;
+    }
+    if (fx.capbox && !CARD_CAP && !p.footage) {
+      /* captions in a white box low on the screen; the graphics get the space above it */
+      TOP_LAYOUT = false;
+      BOTTOM_LAYOUT = false;
+      CARD_CAP = { maxW: W - 150, maxH: 200, cy: H * 0.66 };
     }
     if (fx.alternate && s.index % 2 === 1) {
       p.theme = invertTheme(p.theme);
@@ -6687,6 +6811,7 @@
       ctx.fillRect(x + W * 0.45 - 40, 0, 0, 0);
       ctx.restore();
     }
+    if (s.pres && !CAP_OFF) drawPresenter(ctx, s, st);
     if (fx.transition === "blinds" && stx < 0.5) {
       const k = clamp(stx / 0.5),
         n = 9,
@@ -7821,6 +7946,7 @@
     FX_OPTIONS,
     SWITCHES,
     clipsRelease,
+    presRelease,
     crtSupported,
     lookSupported,
     PRESETS,
