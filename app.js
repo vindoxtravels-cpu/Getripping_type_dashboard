@@ -869,11 +869,12 @@
     fx.sfx = r.sfx;
     fx.gfxsfx = r.gfxsfx;
     if (r.graphic) fx.graphic = r.graphic;
+    fx.alternate = !!r.alternate;
     if (r.theme && themeByName(r.theme)) sc.style.theme = r.theme;
     if (r.captionPos) {
       if (sc.footage) {
         sc.footage.capX = 0.5;
-        sc.footage.capY = { top: 0.16, center: 0.5, bottom: 0.8 }[r.captionPos];
+        sc.footage.capY = r.captionY || { top: 0.16, center: 0.5, bottom: 0.8 }[r.captionPos];
       } else fx.layout = r.captionPos;
     }
     invalidate(sc);

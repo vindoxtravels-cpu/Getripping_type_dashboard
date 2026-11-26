@@ -57,4 +57,16 @@ const t = (name, ok, extra) => {
   t("no burnt-in captions is said", slow.captionPos === null && /No burnt-in/.test(slow.notes.join(" ")));
   t("light picture picks the light theme", slow.theme === "Minimal");
 }
+/* a caption box: a light bar with dark text on a dark background; not a fully light picture */
+{
+  const w = 60, h = 100;
+  const mk = (bg, box) => (x, y) => {
+    if (box && y >= 70 && y <= 77) return x % 7 === 0 ? 40 : 250; // bar with dark text strokes
+    return bg;
+  };
+  const found = global.RefStyle.findCaptionBox(mk(60, true), w, h);
+  t("finds the caption box and where it is", found !== null && found > 0.7 && found < 0.78, String(found));
+  t("no box on a plain picture", global.RefStyle.findCaptionBox(mk(60, false), w, h) === null);
+  t("a fully light picture is not a box", global.RefStyle.findCaptionBox(() => 250, w, h) === null);
+}
 process.exit(fail ? 1 : 0);

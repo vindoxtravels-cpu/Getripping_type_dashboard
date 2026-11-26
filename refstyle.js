@@ -35,6 +35,40 @@
     return v.reduce((a, b) => a + b, 0) / v.length;
   }
 
+  /** A caption BOX: a wide, light bar with dark text in it, somewhere in the lower two thirds. lum(x,y) is the brightness of a
+   * pixel (0..255) on a w x h frame. Returns the box's centre as a share of the height, or null. */
+  function findCaptionBox(lum, w, h) {
+    const rows = [];
+    for (let y = 0; y < h; y++) {
+      let white = 0;
+      for (let x = 0; x < w; x++) if (lum(x, y) > 232) white++;
+      rows.push(white / w);
+    }
+    let y = Math.floor(h * 0.45);
+    const end = Math.floor(h * 0.95);
+    while (y < end) {
+      if (rows[y] >= 0.55) {
+        let z = y;
+        while (z < h && rows[z] >= 0.55) z++;
+        const len = z - y,
+          above = rows[Math.max(0, y - 2)],
+          below = rows[Math.min(h - 1, z + 1)];
+        /* a bar, not a whole light background: 4 to 14% of the height, with something other than white above and below */
+        if (len >= h * 0.04 && len <= h * 0.14 && above < 0.55 && below < 0.55) {
+          let dark = 0,
+            n = 0;
+          for (let r = y; r < z; r++)
+            for (let x = 0; x < w; x++) {
+              n++;
+              if (lum(x, r) < 110) dark++;
+            }
+          if (dark / n > 0.012) return (y + z) / 2 / h;
+        }
+        y = z;
+      } else y++;
+    }
+    return null;
+  }
   /** How the sound is edited. audio: mono Float32Array. */
   function audioStyle(audio, sr) {
     const hop = Math.floor(sr * 0.05),
@@ -93,9 +127,12 @@
       shots = (m.cuts || []).length + 1,
       shotLen = dur / shots,
       cutsPerMin = Math.round(((shots - 1) / dur) * 600) / 10;
-    const pace = shotLen < 1.8 ? "Punchy" : shotLen < 4 ? "Balanced" : "Calm";
+    /* things moving inside a shot (cards, counters, text) count as pace too, not only cuts */
+    const act = m.activity || 0,
+      rate = cutsPerMin + 30 * Math.max(0, act - 0.3);
+    const pace = shotLen < 1.8 || rate >= 30 ? "Punchy" : shotLen < 4 || rate >= 14 ? "Balanced" : "Calm";
     const transition =
-      shotLen < 1.2 ? "whip" : shotLen < 2.5 ? "zoom" : shotLen < 5 ? "slide" : "morph";
+      shotLen < 1.2 ? "whip" : shotLen < 2.5 ? "zoom" : shotLen < 5 || act > 0.5 ? "slide" : "morph";
     const motion = m.motion || 0,
       camera =
         shotLen < 1.5
@@ -118,6 +155,10 @@
       camera,
       caption,
       captionPos: pos, // top | center | bottom | null (no burnt-in captions found)
+      captionBox: !!m.captionBox,
+      captionY: m.captionY == null ? null : m.captionY,
+      activity: act,
+      alternate: (m.bgSwitches || 0) >= 2,
       sfx,
       gfxsfx: sfx ? 1 : 0,
       graphic: shotLen < 3 ? "scene" : "auto",
@@ -145,11 +186,15 @@
         : motion >= 4
           ? "Steady push-ins inside the shots."
           : "Calm, slow-moving shots.",
-      pos ? `Captions sit ${pos === "center" ? "in the middle" : "at the " + pos}.` : "No burnt-in captions found.",
+      act > 0.5 ? "Something is always moving inside the scenes: cards, counters and text animate in place." : null,
+      m.bgSwitches >= 2 ? `Scenes take turns between light and dark backgrounds (${m.bgSwitches} changes).` : null,
+      pos
+        ? `Captions sit ${m.captionBox ? "in a light box" : ""} ${pos === "center" ? "in the middle" : "at the " + pos}${m.captionY ? " (about " + Math.round(m.captionY * 100) + "% down)" : ""}.`.replace("  ", " ")
+        : "No burnt-in captions found.",
       a
         ? `Sound: ${a.bed ? "music or ambience under the voice" : "voice with little underneath"}, ${a.impactsPerMin} hits a minute, ${a.pauses} pauses a minute.`
         : "Sound was not read.",
-    ];
+    ].filter(Boolean);
     return out;
   }
 
@@ -204,7 +249,9 @@
       const times = [],
         diffs = [],
         hist = new Map(),
-        band = { top: 0, center: 0, bottom: 0 };
+        band = { top: 0, center: 0, bottom: 0 },
+        boxes = [],
+        strip = [];
       let prev = null,
         bright = 0,
         frames = 0,
@@ -223,6 +270,16 @@
           hist.set(q, (hist.get(q) || 0) + 1 + sat / 64);
         }
         const npx = px.length / 4;
+        /* the brightness of the top strip tells light scenes from dark ones */
+        let sl = 0,
+          sn = 0;
+        for (let y = 0; y < Math.max(1, Math.floor(H0 * 0.12)); y++)
+          for (let x = 0; x < W0; x++) {
+            const k = (y * W0 + x) * 4;
+            sl += 0.3 * px[k] + 0.59 * px[k + 1] + 0.11 * px[k + 2];
+            sn++;
+          }
+        strip.push(sl / sn);
         times.push(t);
         diffs.push(prev ? d / npx / 3 : 0);
         bright += lum / npx;
@@ -236,6 +293,7 @@
               const i = (y * BW + x) * 4;
               return 0.3 * b[i] + 0.59 * b[i + 1] + 0.11 * b[i + 2];
             };
+          boxes.push(findCaptionBox(L, BW, BH));
           const bands = { top: [0.08, 0.28], center: [0.38, 0.62], bottom: [0.62, 0.9] };
           for (const [name, [a, z]] of Object.entries(bands)) {
             let hits = 0,
@@ -267,7 +325,22 @@
       const scores = Object.entries(band).map(([k, s]) => [k, s / Math.max(1, bandFrames)]),
         best = scores.sort((p, q) => q[1] - p[1])[0],
         second = scores[1][1];
-      const captionBand = best && best[1] > 0.004 && best[1] > second * 1.6 ? best[0] : null;
+      let captionBand = best && best[1] > 0.004 && best[1] > second * 1.6 ? best[0] : null;
+      /* a caption box (light bar, dark text) wins when it is there in a good share of the frames */
+      const found = boxes.filter((b) => b != null),
+        captionBox = found.length >= Math.max(3, boxes.length * 0.2),
+        captionY = captionBox ? Math.round(median(found) * 100) / 100 : null;
+      if (captionBox) captionBand = captionY < 0.33 ? "top" : captionY < 0.62 ? "center" : "bottom";
+      /* how much is always moving (cards, text, counters), even without a cut */
+      const activity = diffs.length > 1 ? diffs.slice(1).filter((d) => d > 5).length / (diffs.length - 1) : 0;
+      /* light and dark scenes taking turns */
+      let side = null,
+        bgSwitches = 0;
+      for (const s of strip) {
+        const now = s > 150 ? "light" : s < 110 ? "dark" : side;
+        if (side && now && now !== side) bgSwitches++;
+        side = now || side;
+      }
       /* the sound (skipped for very big files) */
       let audio = null;
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -290,6 +363,10 @@
         palette,
         bright: frames ? bright / frames : null,
         captionBand,
+        captionBox,
+        captionY,
+        activity: Math.round(activity * 100) / 100,
+        bgSwitches,
         audio,
         looked: Math.round(lim),
       };
@@ -299,5 +376,5 @@
       v.load();
     }
   }
-  window.RefStyle = { analyze, styleFrom, cutsFrom, motionFrom, audioStyle };
+  window.RefStyle = { analyze, styleFrom, cutsFrom, motionFrom, audioStyle, findCaptionBox };
 })();
