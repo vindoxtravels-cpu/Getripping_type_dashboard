@@ -371,3 +371,7 @@ Over your own video you can turn captions off, choose Top / Middle / Bottom, or 
 ## Play, scrub and listen in the Studio
 
 Under the live preview there is a player: a scrubber, play/pause, one frame back or forward (hold the button to keep going, faster the longer you hold), and 5 seconds back or forward. Paused or scrubbing, your own video stays on the exact frame. Two switches play sound while you work: **Original audio** (your video's own sound) and **Music** (the background beat). A voice-over, if you made one, plays with them. Graphic sounds are only in the finished video.
+
+## Create a video like a reference
+
+Add a reference video in the AI director box. Studio measures its **editing style** on your device (nothing is uploaded): how often it cuts, how much the picture moves, where its burnt-in captions sit (top, middle or bottom), its main colours, and how its sound is edited (music or ambience under the voice, hits and pauses a minute). **Create video like reference** then sets the pace, transitions, camera, caption style and place, theme and sound cues, and, if Claude is connected, lets Claude pick icons and highlighted words for your own words. Nothing from the reference's pictures, words or audio is copied. The caption place is an estimate from bright-text edges, so check it; very busy pictures can fool it. It reads up to the first 2 minutes.

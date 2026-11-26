@@ -848,6 +848,37 @@
         : [];
     });
 
+  /** What was measured in the reference video, and the button that makes the new video follow it. */
+  function refStylePanel(sc, dis) {
+    const r = sc.refStyle;
+    return `<div class="refstyle"><div class="lab">Editing style measured from ${esc(sc.refName || "the reference")}</div>
+      <div class="chips"><span class="chip">${r.shots} shots · every ${r.shotLen} s</span><span class="chip">${esc(r.pace)} pace</span><span class="chip">${esc(r.transition)} cuts</span><span class="chip">${esc(r.camera)} camera</span>${r.captionPos ? `<span class="chip">captions ${r.captionPos}</span>` : ""}<span class="chip">${r.sfx ? "sound cues" : "no sound cues"}</span>${r.musicBed ? '<span class="chip">music bed</span>' : ""}${(r.palette || []).map((c) => `<span class="chip" title="${esc(c)}"><i style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${esc(c)};vertical-align:-1px"></i></span>`).join("")}</div>
+      <ul class="muted small">${r.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
+      <button type="button" class="btn primary wide" id="refApply" ${dis}>${svg("wand", 16)} Create video like reference</button>
+      <p class="muted small">Sets the pace, transitions, camera, caption style and place, look and sound cues from the reference. Your words and the reference's pictures and audio are not copied.</p></div>`;
+  }
+  /** Make the script follow the measured style of its reference video. */
+  function applyRefStyle(sc) {
+    const r = sc.refStyle;
+    if (!r) return;
+    const fx = sc.style.fx;
+    sc.style.pace = r.pace;
+    fx.transition = r.transition;
+    fx.camera = r.camera;
+    fx.caption = r.caption;
+    fx.sfx = r.sfx;
+    fx.gfxsfx = r.gfxsfx;
+    if (r.graphic) fx.graphic = r.graphic;
+    if (r.theme && themeByName(r.theme)) sc.style.theme = r.theme;
+    if (r.captionPos) {
+      if (sc.footage) {
+        sc.footage.capX = 0.5;
+        sc.footage.capY = { top: 0.16, center: 0.5, bottom: 0.8 }[r.captionPos];
+      } else fx.layout = r.captionPos;
+    }
+    invalidate(sc);
+    save();
+  }
   /* ---------- the preview player: play, pause, scrub, step frame by frame, hear the original audio or the music ---------- */
   const PVSND = { orig: false, music: false };
   const clock = (t) => {
@@ -3312,7 +3343,9 @@
         format: RV.formatById(S.format).name,
         clips: useClips ? clipMetas().map(clipUse) : null,
         frames: REFS.get(sc.id) || null,
-        refNote: sc.refNote || "",
+        refNote:
+          sc.refNote ||
+          (sc.refStyle ? "Measured editing style: " + sc.refStyle.notes.join(" ") : ""),
       });
       sc.dir = sc.blocks.map((b, i) => {
         const s = d.scenes[i] || {};
@@ -3739,6 +3772,7 @@
         <p class="muted">${ai ? "Claude reads your script and picks an icon and highlighted words for every scene, plus the style, pace and effects." : "Without Claude connected, Studio still picks icons from keywords. Connect Claude (sign in with your account, or add an API key) and it directs every scene, imports scripts from reels and writes new ones from your best performers."}</p>
         <div class="refrow"><label class="btn sm filebtn">${svg("film2", 14)} ${REFS.has(sc.id) || sc.refNote ? "Replace reference video" : "Add a reference video"}<input type="file" id="refFile" accept="video/*" hidden ${dis}></label>${REFS.has(sc.id) || sc.refNote ? `<span class="chip">${esc(sc.refName || "reference")}</span><button type="button" class="linkbtn danger" id="refClear">Remove</button>` : '<span class="muted small">Claude watches it and matches its motion and look.</span>'}</div>
         ${sc.styleNote ? `<p class="small okline">${svg("sparkles", 14)} ${esc(sc.styleNote)}</p>` : ""}
+        ${sc.refStyle ? refStylePanel(sc, dis) : ""}
         ${sc.dir.some((d) => d && (d.motif || (d.emphasis && d.emphasis.length))) ? `<p class="small okline">${svg("check", 14)} Directed by Claude: ${sc.dir.filter((d) => d && d.motif && d.motif !== "none").length} icons, ${sc.dir.reduce((n, d) => n + ((d && d.emphasis && d.emphasis.length) || 0), 0)} highlighted words.</p>` : ""}
       </section>
       ${voicePanel(sc, vo, dis)}
@@ -4304,11 +4338,34 @@
           const r = await Frames.cut(f, { keep: 8 });
           REFS.set(sc.id, r.frames);
           sc.refName = f.name.slice(0, 40);
+          /* the editing style, measured here: cuts, movement, caption place, colours, sound */
+          toast("Measuring its editing style…");
+          try {
+            const m = await RefStyle.analyze(f);
+            sc.refStyle = RefStyle.styleFrom(m, RV.THEMES);
+            sc.refStyle.cuts = m.cuts;
+            sc.refStyle.duration = m.duration;
+            sc.refStyle.looked = m.looked;
+          } catch (e2) {
+            sc.refStyle = null;
+            toast("Could not measure the editing style: " + e2.message);
+          }
           save();
           viewProduction();
         } catch (err) {
           toast(err.message);
         }
+      };
+    const ra = $("#refApply");
+    if (ra)
+      ra.onclick = async () => {
+        if (AI.configured()) {
+          /* Claude picks icons and highlighted words from the reference; the measured style then has the last word */
+          await directScript(sc, ra, () => {});
+        }
+        applyRefStyle(sc);
+        toast("The video now follows the reference's editing style");
+        viewProduction();
       };
     const rc = $("#refClear");
     if (rc)
@@ -4316,6 +4373,7 @@
         REFS.delete(sc.id);
         sc.refName = "";
         sc.refNote = "";
+        sc.refStyle = null;
         save();
         viewProduction();
       };
