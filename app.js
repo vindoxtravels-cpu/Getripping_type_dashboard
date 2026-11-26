@@ -879,6 +879,183 @@
     invalidate(sc);
     save();
   }
+  /* ---------- story brief: hook + storyline -> structured plan with the exact dialogue, then a script in the Studio ---------- */
+  const stDlg = document.createElement("dialog");
+  stDlg.id = "storyDlg";
+  stDlg.className = "sharedlg";
+  document.body.appendChild(stDlg);
+  stDlg.addEventListener("click", (e) => {
+    if (e.target === stDlg) stDlg.close();
+  });
+  let ST = null;
+  const ST_TONES = ["Friendly", "Professional", "Energetic", "Calm and clear", "Funny", "Serious"];
+  function openStory() {
+    ST = ST || {
+      brief: { hook: "", storyline: "", topic: "", audience: S.kb.audience || "", tone: S.kb.tone || "Friendly", duration: 30, cta: "", dialogue: "" },
+      material: "",
+      bp: null,
+      busy: "",
+      msg: "",
+      bad: false,
+    };
+    drawStory();
+    stDlg.showModal();
+  }
+  const keepBrief = () => {
+    if (!ST || !$("#stHook")) return;
+    const g = (id) => ($(id) ? $(id).value : "");
+    Object.assign(ST.brief, {
+      hook: g("#stHook"),
+      storyline: g("#stStory"),
+      topic: g("#stTopic"),
+      audience: g("#stAud"),
+      tone: g("#stTone"),
+      duration: +g("#stDur") || 30,
+      cta: g("#stCta"),
+      dialogue: g("#stDlgText"),
+    });
+    ST.material = g("#stMat");
+  };
+  const ORIGIN_LABEL = { user: "from you", material: "from your material", unverified: "not verified" };
+  function drawStory() {
+    if (!ST) return;
+    const b = ST.brief,
+      bp = ST.bp,
+      ai = AI.configured();
+    const form = `<div class="ph"><h3>Story brief</h3><button type="button" class="x" id="stX" aria-label="Close">${svg("x", 15)}</button></div>
+      <p class="muted small">Give a hook and a storyline. Claude plans the scenes and writes the exact words to be spoken. You can edit everything before it becomes a script.</p>
+      <label>Hook<input id="stHook" value="${esc(b.hook)}" placeholder="The line that stops the scroll"></label>
+      <label>Storyline<textarea id="stStory" rows="4" placeholder="What happens, in your own words">${esc(b.storyline)}</textarea></label>
+      <div class="row"><label style="flex:1">Topic<input id="stTopic" value="${esc(b.topic)}"></label><label style="flex:1">Audience<input id="stAud" value="${esc(b.audience)}" placeholder="Who is watching"></label></div>
+      <div class="row"><label style="flex:1">Tone<select id="stTone">${ST_TONES.map((t) => `<option ${b.tone === t ? "selected" : ""}>${t}</option>`).join("")}</select></label><label style="flex:1">Length<select id="stDur">${[15, 30, 45, 60, 90].map((n) => `<option value="${n}" ${+b.duration === n ? "selected" : ""}>${n} s</option>`).join("")}</select></label><label style="flex:2">Call to action<input id="stCta" value="${esc(b.cta)}" placeholder="Follow, comment GUIDE…"></label></div>
+      <details ${ST.material || b.dialogue ? "open" : ""}><summary>Source material and your own dialogue (optional)</summary>
+        <label>Source material<textarea id="stMat" rows="4" placeholder="Paste facts, an article or notes. Only these, and well-known facts, are used. Studio does not browse the web.">${esc(ST.material)}</textarea></label>
+        <label>Dialogue to keep<textarea id="stDlgText" rows="3" placeholder="Lines you want said exactly">${esc(b.dialogue)}</textarea></label></details>
+      ${ai ? "" : `<p class="warn small">Connect Claude first (sign in, or add a key in settings). The plan is written by Claude.</p>`}`;
+    let view = "";
+    if (bp) {
+      const rows = bp.scenes
+        .map(
+          (s, i) => `<div class="stscene">
+        <div class="sthead"><b>${i + 1}. ${esc(s.purpose || "scene")}</b><span class="chip ${s.tooLong ? "bad" : ""}">${mmss(s.start)}–${mmss(s.end)} · ${s.words} words</span></div>
+        <textarea data-stdlg="${i}" rows="3" aria-label="Dialogue of scene ${i + 1}" placeholder="No narration: a silent scene">${esc(s.dialogue)}</textarea>
+        ${s.tooLong ? `<p class="warn small">These words need more time than the scene has. Shorten them or accept a longer scene.</p>` : ""}
+        <p class="muted small">${s.visual ? esc(s.visual) + " · " : ""}${s.graphic !== "none" ? "graphic: " + esc(s.graphic) + " · " : ""}${s.keywords.length ? "highlights: " + esc(s.keywords.join(", ")) + " · " : ""}${s.camera ? "camera: " + esc(s.camera) + " · " : ""}${s.transition ? "transition: " + esc(s.transition) + " · " : ""}${s.sfx.length ? "sound: " + esc(s.sfx.join(", ")) + " · " : ""}${s.character.use ? "presenter " + esc(s.character.position || "") + " " + esc(s.character.action) : ""}</p>
+        <div class="row"><input data-stask="${i}" placeholder="Change this scene (optional): shorter, add a number…" style="flex:1"><button type="button" class="btn sm" data-stre="${i}" ${ST.busy ? "disabled" : ""}>Rewrite scene</button></div></div>`,
+        )
+        .join("");
+      view = `<div class="lab">Plan · ${bp.scenes.length} scenes · about ${mmss(bp.duration)}</div>
+        ${bp.summary ? `<p class="muted small">${esc(bp.summary)}</p>` : ""}
+        <div class="lab">Facts it relies on</div>
+        ${bp.facts.length ? `<ul class="muted small">${bp.facts.map((f) => `<li><span class="chip ${f.origin === "unverified" ? "bad" : "good"}">${ORIGIN_LABEL[f.origin]}</span> ${esc(f.text)}</li>`).join("")}</ul>` : '<p class="muted small">No specific facts were used.</p>'}
+        ${bp.facts.some((f) => f.origin === "unverified") ? '<p class="warn small">Facts marked “not verified” did not come from you or your material. Check them before you publish.</p>' : ""}
+        ${rows}`;
+    }
+    stDlg.innerHTML = `${form}${view}
+      <p class="small ${ST.bad ? "bad" : "okline"}" id="stMsg">${esc(ST.msg)}</p>
+      <div class="row end"><button type="button" class="btn ghost" id="stCancel">Close</button>
+        <button type="button" class="btn ${bp ? "" : "primary"}" id="stGo" ${ST.busy || !ai ? "disabled" : ""}>${ST.busy === "plan" ? "Claude is planning…" : bp ? "Plan again" : "Plan the video"}</button>
+        ${bp ? `<button type="button" class="btn primary" id="stUse">Make the script ${svg("arrow", 16)}</button>` : ""}</div>`;
+    $("#stX").onclick = $("#stCancel").onclick = () => {
+      keepBrief();
+      stDlg.close();
+    };
+    $("#stGo").onclick = async () => {
+      keepBrief();
+      ST.busy = "plan";
+      ST.msg = "";
+      drawStory();
+      try {
+        ST.bp = await AI.story({ brief: ST.brief, material: ST.material, wps: wps({ style: { pace: "Balanced" } }) });
+        ST.msg = "Plan ready. Edit any scene, then make the script.";
+        ST.bad = false;
+      } catch (e) {
+        ST.msg = e.message;
+        ST.bad = true;
+      }
+      ST.busy = "";
+      drawStory();
+    };
+    $$("#storyDlg [data-stdlg]").forEach(
+      (t) =>
+        (t.onchange = () => {
+          keepBrief();
+          const i = +t.dataset.stdlg;
+          ST.bp.scenes[i].dialogue = t.value;
+          ST.bp.scenes[i].keywords = ST.bp.scenes[i].keywords.filter((k) => t.value.toLowerCase().includes(k.toLowerCase()));
+          ST.bp = AI.blueprintFrom({ title: ST.bp.title, summary: ST.bp.summary, facts: ST.bp.facts, scenes: ST.bp.scenes.map((s) => Object.assign({}, s, { seconds: 0 })) }, { wps: wps({ style: { pace: "Balanced" } }) });
+          drawStory();
+        }),
+    );
+    $$("#storyDlg [data-stre]").forEach(
+      (btn) =>
+        (btn.onclick = async () => {
+          keepBrief();
+          const i = +btn.dataset.stre,
+            ask = ($(`[data-stask="${i}"]`) || {}).value || "";
+          ST.busy = "scene";
+          ST.msg = `Rewriting scene ${i + 1}…`;
+          ST.bad = false;
+          drawStory();
+          try {
+            const one = await AI.storyScene({ brief: ST.brief, blueprint: ST.bp, index: i, instruction: ask, material: ST.material, wps: wps({ style: { pace: "Balanced" } }) });
+            const scenes = ST.bp.scenes.map((s, k) => (k === i ? one : s)); // the other scenes keep your edits
+            ST.bp = AI.blueprintFrom({ title: ST.bp.title, summary: ST.bp.summary, facts: ST.bp.facts, scenes }, { wps: wps({ style: { pace: "Balanced" } }) });
+            ST.msg = `Scene ${i + 1} rewritten. The others are unchanged.`;
+          } catch (e) {
+            ST.msg = e.message;
+            ST.bad = true;
+          }
+          ST.busy = "";
+          drawStory();
+        }),
+    );
+    const use = $("#stUse");
+    if (use)
+      use.onclick = () => {
+        keepBrief();
+        const sc = scriptFromBlueprint(ST.bp, ST.brief);
+        if (!sc) {
+          ST.msg = "There is no dialogue to make a script from.";
+          ST.bad = true;
+          drawStory();
+          return;
+        }
+        stDlg.close();
+        toast("Script made from the plan. Edit it, then make the video");
+        go(1);
+      };
+  }
+  /** The script a blueprint makes: one scene per spoken line, the dialogue exactly as planned. Silent scenes have no words to show, so they are left out. */
+  function scriptFromBlueprint(bp, brief) {
+    const spoken = bp.scenes.filter((s) => s.dialogue.trim());
+    if (!spoken.length) return null;
+    const blocks = spoken.map((s, i) => ({
+      type: i === 0 ? "hook" : i === spoken.length - 1 && (/cta|call/i.test(s.purpose) || (brief.cta && spoken.length > 2)) ? "comment" : "body",
+      text: s.dialogue.trim(),
+    }));
+    const sc = scriptFrom(blocks, bp.title || shortTitle(blocks[0].text), "Story brief");
+    sc.blueprint = {
+      summary: bp.summary,
+      facts: bp.facts,
+      brief: { hook: brief.hook, storyline: brief.storyline, audience: brief.audience, tone: brief.tone, duration: brief.duration, cta: brief.cta },
+      scenes: spoken.map((s) => ({ purpose: s.purpose, start: s.start, end: s.end, visual: s.visual, graphic: s.graphic, keywords: s.keywords, camera: s.camera, transition: s.transition, sfx: s.sfx, character: s.character })),
+    };
+    sc.dir = spoken.map((s) => ({ motif: s.motif || undefined, emphasis: s.keywords }));
+    fitFormat(sc);
+    addScript(sc);
+    return sc;
+  }
+  /** The plan, shown under the script it made. */
+  function blueprintHtml(sc) {
+    const bp = sc.blueprint;
+    if (!bp) return "";
+    return `<details class="bpview"><summary>${svg("layers", 14)} Production plan (${bp.scenes.length} scenes)</summary>
+      ${bp.summary ? `<p class="muted small">${esc(bp.summary)}</p>` : ""}
+      ${bp.facts.length ? `<ul class="muted small">${bp.facts.map((f) => `<li><span class="chip ${f.origin === "unverified" ? "bad" : "good"}">${ORIGIN_LABEL[f.origin]}</span> ${esc(f.text)}</li>`).join("")}</ul>` : ""}
+      <ol class="muted small">${bp.scenes.map((s) => `<li><b>${esc(s.purpose || "scene")}</b> ${mmss(s.start)}–${mmss(s.end)}${s.graphic !== "none" ? " · " + esc(s.graphic) + " graphic" : ""}${s.sfx.length ? " · sound: " + esc(s.sfx.join(", ")) : ""}${s.character.use ? " · presenter " + esc(s.character.position) : ""}${s.visual ? "<br>" + esc(s.visual) : ""}</li>`).join("")}</ol>
+      <p class="muted small">Lines in the script are the dialogue: the voice and the captions are made from them. Direct with Claude uses this plan when it chooses graphics and sound.</p></details>`;
+  }
   /* ---------- the preview player: play, pause, scrub, step frame by frame, hear the original audio or the music ---------- */
   const PVSND = { orig: false, music: false };
   const clock = (t) => {
@@ -2467,7 +2644,8 @@
       $("#view").innerHTML = `
     <div class="scripts">
       <aside class="lib">
-        <button class="btn primary wide" id="impBtn" type="button">${svg("link", 16)} Import from reel link</button>
+        <button class="btn primary wide" id="storyBtn" type="button">${svg("wand", 16)} Story brief → video plan</button>
+        <button class="btn wide" id="impBtn" type="button">${svg("link", 16)} Import from reel link</button>
         ${S.scripts.filter(isGenerated).length ? `<button class="btn wide danger-o" id="delGen" type="button">${svg("trash", 15)} Delete generated (${S.scripts.filter(isGenerated).length})</button>` : ""}
         ${S.scripts.map((x) => `<div class="libitem ${x.id === sc.id ? "sel" : ""}"><button type="button" data-open="${x.id}"><b>${esc(x.title || "Untitled")}</b><span>${mmss(seconds(x))} · ${videoOf(x) ? "rendered" : "draft"}</span></button><button type="button" class="x" data-rm="${x.id}" title="Delete script" aria-label="Delete script">${svg("trash", 15)}</button></div>`).join("")}
       </aside>
@@ -2475,6 +2653,7 @@
         <div class="ed-head"><input class="title-in" id="sTitle" value="${esc(sc.title)}" aria-label="Script title"><span class="chip" id="dur">${mmss(seconds(sc))}</span><span class="chip blue">${svg("link", 13)} ${esc(sc.source)}</span><button type="button" class="btn sm danger-o" id="delScript">${svg("trash", 14)} Delete</button></div>
         <div class="timeline" id="timeline" aria-hidden="true">${timelineHtml(sc)}</div>
         ${breakdownHtml(sc)}
+        ${blueprintHtml(sc)}
         <p class="tip">${svg("sparkles", 14)} Paste a whole caption into the hook line, or the line below it, and it splits into lines. Paste a reel link to import it.</p>
         ${hookAltsHtml(sc)}
         <div id="blocks">${sc.blocks
@@ -2636,6 +2815,7 @@
             viewScript();
           }),
       );
+      $("#storyBtn").onclick = () => openStory();
       $("#impBtn").onclick = () => openImport("");
       $("#addLine").onclick = () => {
         const ci = sc.blocks.findIndex((b) => b.type === "comment");
@@ -3344,8 +3524,12 @@
         clips: useClips ? clipMetas().map(clipUse) : null,
         frames: REFS.get(sc.id) || null,
         refNote:
-          sc.refNote ||
-          (sc.refStyle ? "Measured editing style: " + sc.refStyle.notes.join(" ") : ""),
+          (sc.refNote ||
+            (sc.refStyle ? "Measured editing style: " + sc.refStyle.notes.join(" ") : "")) +
+          (sc.blueprint
+            ? " PLAN FOR THIS VIDEO (follow it when choosing icons, highlights, graphics and pace): " +
+              sc.blueprint.scenes.map((s, i) => `scene ${i}: ${s.purpose}${s.graphic !== "none" ? ", " + s.graphic + " graphic" : ""}${s.keywords.length ? ", highlight " + s.keywords.join("/") : ""}`).join("; ")
+            : ""),
       });
       sc.dir = sc.blocks.map((b, i) => {
         const s = d.scenes[i] || {};

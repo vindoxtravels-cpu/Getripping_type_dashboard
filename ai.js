@@ -1018,6 +1018,122 @@ Return {"title":"...","hook":"...","body":["..."],"comment":"...","breakdown":[{
     return /ok/i.test(t);
   }
 
+  /* ---------- story brief: hook + storyline -> a structured production blueprint (the dialogue is the source of truth) ---------- */
+  const GRAPHICS = ["comparison", "number", "steps", "timeline", "map", "question", "list", "quote", "none"];
+  const ORIGINS = ["user", "material", "unverified"];
+  const wordCount = (t) => (String(t).match(/[^\s]+/g) || []).length;
+  /** Clean what Claude returned into a blueprint with times worked out from the dialogue. wps = words spoken per second. */
+  function blueprintFrom(j, o = {}) {
+    const wps = o.wps || 2.6,
+      motifs = o.motifs || MOTIFS;
+    let t = 0;
+    const scenes = (Array.isArray(j.scenes) ? j.scenes : [])
+      .map((s) => {
+        const dialogue = String(s.dialogue || "").replace(/\s+/g, " ").trim(),
+          words = wordCount(dialogue),
+          spoken = words / wps,
+          planned = Math.max(1, +s.seconds || 0) || Math.max(1.5, spoken + 0.5),
+          dur = Math.max(planned, spoken + 0.3),
+          kw = arr(s.keywords).filter((k) => dialogue.toLowerCase().includes(k.toLowerCase())),
+          c = s.character && typeof s.character === "object" ? s.character : {};
+        const out = {
+          purpose: String(s.purpose || "").trim().slice(0, 60),
+          dialogue,
+          silent: !dialogue,
+          visual: String(s.visual || "").trim().slice(0, 300),
+          graphic: GRAPHICS.includes(s.graphic) ? s.graphic : "none",
+          keywords: kw.slice(0, 3),
+          motif: motifs.includes(s.motif) ? s.motif : "",
+          camera: String(s.camera || "").trim().slice(0, 40),
+          transition: String(s.transition || "").trim().slice(0, 40),
+          sfx: (Array.isArray(s.sfx) ? s.sfx : []).map((x) => String(x && x.what ? x.what : x).trim()).filter(Boolean).slice(0, 3),
+          character: {
+            use: !!c.use,
+            position: ["left", "right", "center", "corner"].includes(c.position) ? c.position : "",
+            action: String(c.action || "").trim().slice(0, 80),
+          },
+          start: Math.round(t * 10) / 10,
+          seconds: Math.round(dur * 10) / 10,
+          words,
+          tooLong: spoken > planned * 1.15, // the words need longer than the time the scene was given
+        };
+        t += dur;
+        out.end = Math.round(t * 10) / 10;
+        return out;
+      })
+      .filter((s) => s.dialogue || s.visual);
+    scenes.forEach((s, i) => (s.id = "s" + (i + 1)));
+    return {
+      title: String(j.title || "").trim().slice(0, 90),
+      summary: String(j.summary || "").trim().slice(0, 300),
+      facts: (Array.isArray(j.facts) ? j.facts : [])
+        .map((f) => ({
+          text: String(typeof f === "string" ? f : (f && f.text) || "").trim().slice(0, 240),
+          origin: ORIGINS.includes(f && f.origin) ? f.origin : "unverified",
+        }))
+        .filter((f) => f.text)
+        .slice(0, 12),
+      scenes,
+      duration: Math.round(t * 10) / 10,
+    };
+  }
+  const BRIEF_RULES = `RULES
+- The user's hook and storyline are the message. Keep their meaning and wording where they are good; do not change what they are saying.
+- Write the EXACT words the narrator says in each scene ("dialogue"): natural, conversational, plain, for the audience and tone given. Never describe the visuals instead of speaking. A scene with no narration has an empty dialogue and is an intentional pause.
+- Use only as many scenes as the story needs (usually 4 to 8). The first scene is the hook; the last carries the call to action. Do not pad.
+- About 2.6 spoken words per second: choose "seconds" so the words fit without rushing.
+- FACTS: only use facts the user gave, facts in the SOURCE MATERIAL, or facts that are very well known. Never invent statistics, prices, dates, names or sources. List the facts you rely on in "facts", each with "origin": "user", "material" or "unverified" (anything you are not sure comes from the user or material). If a number is not given, write the idea without a number.
+- For each scene pick what the picture shows: "graphic" is one of ${GRAPHICS.join(", ")} (use comparison for two things set against each other, number for a figure, steps for a process, timeline for a sequence, map for places, question for a question; none if no graphic helps), "keywords" (1 to 3 words copied exactly from the dialogue to highlight), "motif" (an icon from ${MOTIFS.join(", ")} or ""), "visual" (one sentence), "camera" and "transition" (short words), "sfx" (0 to 2 short sound ideas, only where they help the story), and "character": {"use": true|false, "position": "left|right|center|corner", "action": "..."} only when a presenter helps.
+Return {"title":"...","summary":"one sentence","facts":[{"text":"...","origin":"user"}],"scenes":[{"purpose":"hook","dialogue":"...","seconds":3,"graphic":"none","keywords":["..."],"motif":"","visual":"...","camera":"...","transition":"...","sfx":["..."],"character":{"use":false,"position":"","action":""}}]}.`;
+  const briefText = (b) =>
+    [
+      b.hook && "HOOK: " + b.hook,
+      b.storyline && "STORYLINE: " + b.storyline,
+      b.topic && "TOPIC: " + b.topic,
+      b.message && "MAIN MESSAGE: " + b.message,
+      b.audience && "AUDIENCE: " + b.audience,
+      b.tone && "TONE: " + b.tone,
+      b.duration && "TARGET LENGTH: about " + b.duration + " seconds",
+      b.cta && "CALL TO ACTION: " + b.cta,
+      b.dialogue && "DIALOGUE THE USER WANTS KEPT:\n" + b.dialogue,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  /** The whole blueprint from a brief. brief = { hook, storyline, topic, audience, tone, duration, cta, dialogue }, material = text the user pasted. */
+  async function story({ brief, material, wps }) {
+    if (!String(brief.hook || "").trim() && !String(brief.storyline || "").trim() && !String(brief.topic || "").trim())
+      throw new AIError("Write a hook, a storyline or a topic first.");
+    const j = await ask({
+      json: true,
+      max: 3500,
+      system: SYS,
+      user: `Plan a short vertical explainer video and write its full spoken dialogue.\n\n${briefText(brief)}\n\n${
+        material && material.trim()
+          ? "SOURCE MATERIAL (the user's own; facts from here have origin \"material\"):\n" + material.trim().slice(0, 12000) + "\n\n"
+          : "There is no source material. Studio cannot browse the web, so do not claim anything was researched.\n\n"
+      }${BRIEF_RULES}`,
+    });
+    const bp = blueprintFrom(j, { wps });
+    if (!bp.scenes.length) throw new AIError("Claude did not return any scenes. Try again.");
+    return bp;
+  }
+  /** Rewrite ONE scene (everything else stays). instruction = what to change, or "" for a fresh take. */
+  async function storyScene({ brief, blueprint, index, instruction, material, wps }) {
+    const s = blueprint.scenes[index],
+      others = blueprint.scenes
+        .map((x, i) => `${i + 1}. [${x.purpose}] ${x.dialogue || "(silent)"}`)
+        .join("\n");
+    const j = await ask({
+      json: true,
+      max: 1200,
+      system: SYS,
+      user: `A short video has these scenes:\n${others}\n\n${briefText(brief)}\n${material && material.trim() ? "\nSOURCE MATERIAL:\n" + material.trim().slice(0, 8000) + "\n" : ""}\nRewrite ONLY scene ${index + 1} (purpose: ${s.purpose || "-"}). ${instruction ? "Change: " + instruction : "Give a fresh version."} Keep it fitting between scene ${index} and scene ${index + 2}, do not repeat other scenes, and use no facts that are not in the brief or material.\nReturn {"scenes":[ONE scene object]} in this shape: {"purpose":"...","dialogue":"...","seconds":3,"graphic":"none","keywords":[],"motif":"","visual":"...","camera":"...","transition":"...","sfx":[],"character":{"use":false,"position":"","action":""}}`,
+    });
+    const one = blueprintFrom({ scenes: j.scenes || [j] }, { wps }).scenes[0];
+    if (!one) throw new AIError("Claude did not return that scene. Try again.");
+    return one;
+  }
+
   window.AI = {
     MODELS,
     ALIASES,
@@ -1083,6 +1199,9 @@ Return {"title":"...","hook":"...","body":["..."],"comment":"...","breakdown":[{
     pickClips,
     fromReference,
     reelToScript,
+    story,
+    storyScene,
+    blueprintFrom,
     test,
   };
 })();
