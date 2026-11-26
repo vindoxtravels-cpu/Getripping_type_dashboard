@@ -374,8 +374,12 @@
     if (note.body) await note.text().catch(() => {});
   }
   /** Calls one Composio tool and returns what it printed, parsed from JSON. */
+  let composioSession = "";
   async function callTool(name, args) {
     await openSession();
+    /* the uploaded file lives in the same Composio session as the tools that publish it */
+    if (composioSession && /^COMPOSIO_(MULTI_EXECUTE_TOOL|REMOTE_WORKBENCH)$/.test(name) && !(args && args.session_id))
+      args = Object.assign({}, args, { session_id: composioSession });
     const id = ++rpcId;
     let res = await post(
       {
@@ -425,7 +429,97 @@
           text ||
           "Composio could not do that.",
       );
+    if (name === "COMPOSIO_SEARCH_TOOLS" && out) {
+      const sid = (out.data && out.data.session_id) || out.session_id;
+      if (sid) composioSession = String(sid);
+    }
     return out || { raw: text };
+  }
+  /* ---------- sending the finished video to Composio ----------
+   * Composio's publishing tools take a file stored in Composio (an "s3key"). The only door into that storage from a page is
+   * Composio's own sandbox, so the video goes in as small pieces, is put back together and checked there (size and SHA-256),
+   * and is then stored with Composio's own upload helper. Only these fixed scripts are ever run, never anything else. */
+  const CHUNK = 700 * 1024; // bytes per piece (about 930 KB as text)
+  const safeName = (n) => String(n || "video.mp4").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 60) || "video.mp4";
+  const uploadCode = {
+    piece: (dir, i, b64) =>
+      `import base64, os\nos.makedirs('/home/user/${dir}', exist_ok=True)\nopen('/home/user/${dir}/p%05d' % ${i}, 'wb').write(base64.b64decode('${b64}'))\nprint('piece ok ${i}')`,
+    finish: (dir, name, size, sha) =>
+      `import os, glob, json, hashlib\nparts = sorted(glob.glob('/home/user/${dir}/p*'))\nd = b''.join(open(p, 'rb').read() for p in parts)\nif len(d) != ${size} or hashlib.sha256(d).hexdigest() != '${sha}':\n    print('CHECKFAIL', len(d), len(parts))\nelse:\n    path = '/home/user/${dir}/${name}'\n    open(path, 'wb').write(d)\n    r, e = upload_local_file(path)\n    print('UPLOADRESULT' + json.dumps({'r': r, 'e': e}))\n    for p in parts: os.remove(p)`,
+  };
+  const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const b64 = (u8) => {
+    let s = "";
+    for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(s);
+  };
+  const textOf = (o) => {
+    try {
+      return typeof o === "string" ? o : JSON.stringify(o);
+    } catch (e) {
+      return String(o);
+    }
+  };
+  /** The stored file's key and link out of what the sandbox printed. */
+  function parseUpload(txt) {
+    const m = String(txt).match(/UPLOADRESULT(\{.*?\})(?:\\n|"|$)/);
+    let r = null;
+    if (m) {
+      try {
+        r = JSON.parse(m[1].replace(/\\"/g, '"'));
+      } catch (e) {
+        r = null;
+      }
+    }
+    return {
+      key: (r && r.r && r.r.s3key) || "",
+      url: (r && r.r && r.r.s3_url) || "",
+    };
+  }
+  /** Store a finished video with Composio. Resolves { s3key, name, mimetype, url }. onProgress(0..1, "what is happening"). */
+  async function uploadFile(blob, name, onProgress) {
+    if (!tokens) throw signedOut();
+    const mimetype = (blob.type || "video/mp4").split(";")[0],
+      fname = safeName(name),
+      dir = "up_" + Math.random().toString(36).slice(2, 10),
+      total = Math.ceil(blob.size / CHUNK);
+    if (blob.size > 60 * 1024 * 1024)
+      throw new IGError("This video is " + Math.round(blob.size / 1048576) + " MB. Sending is limited to 60 MB: compress it first.");
+    const sha = hex(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
+    const say = (done, msg) => onProgress && onProgress(done / (total + 1), msg);
+    say(0, "Sending to Composio…");
+    for (let i = 0; i < total; i++) {
+      const u8 = new Uint8Array(await blob.slice(i * CHUNK, (i + 1) * CHUNK).arrayBuffer());
+      let last = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const out = await callTool("COMPOSIO_REMOTE_WORKBENCH", {
+            code_to_execute: uploadCode.piece(dir, i, b64(u8)),
+            thought: "Receive a piece of the finished video",
+            current_step: "UPLOADING_VIDEO",
+            current_step_metric: i + 1 + "/" + total + " pieces",
+          });
+          if (!/piece ok/.test(textOf(out))) throw new IGError("Composio did not confirm piece " + (i + 1) + ": " + snippet(out));
+          last = null;
+          break;
+        } catch (e) {
+          last = e;
+        }
+      }
+      if (last) throw new IGError("Sending the video stopped at piece " + (i + 1) + " of " + total + ": " + (last.message || last));
+      say(i + 1, "Sending to Composio… " + (i + 1) + "/" + total);
+    }
+    const out = await callTool("COMPOSIO_REMOTE_WORKBENCH", {
+      code_to_execute: uploadCode.finish(dir, fname, blob.size, sha),
+      thought: "Put the video together, check it and store it",
+      current_step: "STORING_VIDEO",
+    });
+    const txt = textOf(out);
+    if (/CHECKFAIL/.test(txt)) throw new IGError("The video arrived damaged at Composio. Try again.");
+    const { key, url } = parseUpload(txt);
+    if (!key) throw new IGError("Composio did not store the video: " + snippet(out));
+    say(total + 1, "Stored");
+    return { s3key: key, name: fname, mimetype, url };
   }
   const snippet = (v) => {
     let t = "";
@@ -1233,6 +1327,10 @@
       return callTool(name, args);
     },
     exec: (calls, account) => runMany(calls, account, WRITE),
+    uploadFile,
+    session: () => composioSession,
+    uploadCode,
+    parseUpload,
     findUrl,
     connected: () => accounts.size > 0,
     IGError,

@@ -24,7 +24,9 @@ global.location = {
 };
 global.history = { replaceState: () => {} };
 
-const calls = [];
+const calls = [],
+  bench = [];
+let failPiece = -1;
 let replyMode = "text",
   tokenOk = true,
   sseMode = true,
@@ -203,6 +205,7 @@ global.fetch = async (url, init = {}) => {
       payload = {
         successful: true,
         data: {
+          session_id: "SESS1",
           toolkit_connection_statuses: [
             {
               toolkit: "instagram",
@@ -226,7 +229,24 @@ global.fetch = async (url, init = {}) => {
           ],
         },
       };
-    else if (n === "COMPOSIO_MANAGE_CONNECTIONS")
+    else if (n === "COMPOSIO_REMOTE_WORKBENCH") {
+      bench.push({ code: args.code_to_execute, session: args.session_id });
+      const finish = /UPLOADRESULT/.test(args.code_to_execute);
+      payload = {
+        successful: true,
+        data: {
+          stdout: finish
+            ? "done\nUPLOADRESULT" +
+              JSON.stringify({ r: { s3_url: "https://backend.composio.dev/api/v3/sl/ABC", s3key: "session_scope/k/files/abc" }, e: "" }) +
+              "\n"
+            : "piece ok " + (args.code_to_execute.match(/% (\d+)/) || [])[1] + "\n",
+        },
+      };
+      if (failPiece === bench.length) {
+        failPiece = -1;
+        payload = { successful: false, error: "sandbox busy" };
+      }
+    } else if (n === "COMPOSIO_MANAGE_CONNECTIONS")
       payload = {
         successful: true,
         data: {
@@ -462,6 +482,30 @@ const IG = window.IG;
     "plain JSON replies work as well as event streams",
     (await IG.sync()).length === 2,
   );
+
+  /* the finished video goes to Composio in pieces and comes back as a stored file */
+  {
+    bench.length = 0;
+    const big = new Blob([new Uint8Array(700 * 1024 * 2 + 5000).map((_, i) => i % 251)], { type: "video/mp4" });
+    const seen = [];
+    failPiece = 2; // the second piece fails once, then works
+    const f = await IG.uploadFile(big, "my reel (1).mp4", (p, m) => seen.push(p));
+    const pieces = bench.filter((b) => !/UPLOADRESULT/.test(b.code));
+    check("the video is cut into pieces of about 700 KB", pieces.length === 4 && /p%05d' % 0/.test(pieces[0].code), String(pieces.length));
+    check("a piece that failed is sent again", bench.filter((b) => /% 1,|% 1 /.test(b.code) || /% 1\b/.test(b.code)).length >= 2);
+    check("the last step checks size and SHA-256 and stores the file", /hashlib/.test(bench[bench.length - 1].code) && /upload_local_file/.test(bench[bench.length - 1].code) && new RegExp(String(big.size)).test(bench[bench.length - 1].code));
+    check("the stored file comes back with its key and link", f.s3key === "session_scope/k/files/abc" && f.url.endsWith("/ABC") && f.mimetype === "video/mp4" && f.name === "my_reel__1_.mp4", JSON.stringify(f));
+    check("the file name is made safe", !/[ ()]/.test(f.name));
+    check("everything runs in the same Composio session", bench.every((b) => b.session === "SESS1"), JSON.stringify(bench.map((b) => b.session)));
+    check("progress goes up to 100%", seen.length >= 5 && seen[seen.length - 1] === 1 && seen.every((x, i) => i === 0 || x >= seen[i - 1]));
+    let tooBig = null;
+    try {
+      await IG.uploadFile(new Blob([new Uint8Array(61 * 1024 * 1024)]), "x.mp4");
+    } catch (e) {
+      tooBig = e;
+    }
+    check("a video over 60 MB is refused before anything is sent", tooBig && /60 MB/.test(tooBig.message));
+  }
 
   /* an expired access token is refreshed with the refresh token */
   const before = calls.filter((c) => c.token).length;

@@ -87,21 +87,13 @@
       );
     return url;
   }
-  /** Is video hosting switched on for this site? true / false, or null when it could not be checked. */
-  let hostSeen = null;
+  /** Videos now go to Composio's own storage, so no hosting setup is needed on this site. */
   async function hostReady() {
-    if (hostSeen && Date.now() - hostSeen.at < 60000) return hostSeen.ok;
-    let ok = null;
-    try {
-      const r = await fetch(MEDIA, { cache: "no-store" }),
-        j = await r.json();
-      ok = r.ok && typeof j.ready === "boolean" ? j.ready : null;
-    } catch (e) {
-      ok = null;
-    }
-    hostSeen = { ok, at: Date.now() };
-    return ok;
+    return true;
   }
+  /** Put the finished video in Composio's storage: { s3key, name, mimetype, url }. */
+  const upload = (blob, ext, onProgress) => IG.uploadFile(blob, "reel." + ext, onProgress);
+  const fileOf = (f) => ({ name: f.name, mimetype: f.mimetype, s3key: f.s3key });
   /** The finished video, put somewhere the networks can fetch it. */
   async function host(blob, ext) {
     let res;
@@ -163,7 +155,7 @@
             tool: "INSTAGRAM_POST_IG_USER_MEDIA",
             args: {
               ig_user_id: igId,
-              video_url: job.videoUrl,
+              video_file: fileOf(job.file),
               caption: job.caption.replace(/#/g, "%23"),
               media_type: "REELS",
               share_to_feed: true,
@@ -196,7 +188,7 @@
     }
     if (platform === "linkedin") {
       const [u] = await IG.exec(
-        [{ tool: "LINKEDIN_UPLOAD_VIDEO", args: { video_url: job.videoUrl } }],
+        [{ tool: "LINKEDIN_UPLOAD_VIDEO", args: { file: fileOf(job.file) } }],
         acc.id,
       );
       const urn = deepFind(
@@ -243,7 +235,7 @@
             tool: "FACEBOOK_CREATE_VIDEO_POST",
             args: {
               page_id: pid,
-              file_url: job.videoUrl,
+              video: fileOf(job.file),
               description: job.caption,
               title: trim(job.title, 100),
               published: true,
@@ -262,7 +254,7 @@
       const text =
         trim(job.caption.replace(/\s+/g, " ").trim(), 250 - 24) +
         " " +
-        job.videoUrl;
+        job.file.url;
       const [p] = await IG.exec(
         [{ tool: "TWITTER_CREATION_OF_A_POST", args: { text } }],
         acc.id,
@@ -280,6 +272,7 @@
     connectLink,
     host,
     hostReady,
+    upload,
     publish,
   };
 })();

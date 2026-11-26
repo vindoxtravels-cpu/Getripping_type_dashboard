@@ -284,7 +284,7 @@ Graphics panel, "Graphic sounds" (Off, Soft, Normal, Bold). Each graphic plays i
 
 After a video is rendered, **Post or schedule** appears. Studio asks you to connect accounts only then: sign in to Composio once, then press Connect next to a network. Pick the networks and the caption, then Post now or Schedule.
 
-- The finished video is uploaded to this site for a temporary public link (7 days), because the networks fetch the video from a link. This needs a storage bucket bound to the Worker as `MEDIA` (see below). The link is never listed anywhere.
+- The finished video is stored with **Composio**, not on this site: Studio sends it in pieces (about 700 KB each) into Composio's sandbox, which puts it back together, checks its size and SHA-256 and stores it. The networks then take that stored file through their Composio tools. No R2 bucket is needed. Limits: 60 MB per video, and a 20 MB video takes about 30 requests. X gets a post with a link to the stored file (a temporary Composio link).
 - Instagram posts a reel, LinkedIn a video post, Facebook a video on a Page you manage, and X a post with the caption and the video link (X's tools can't take a video file here). LinkedIn, Facebook and Instagram need MP4; if your browser saved WebM, only X is offered.
 - Scheduled posts are sent by Studio at their time **while it is open in your browser** (it checks every 30 s). Posts more than 6 hours late are marked Missed and wait for you to press Try again. Each network's result is kept, and Try again only repeats the ones that failed.
 - Schedule with no network picked saves the slot in the calendar as a **reminder**: Studio shows a message (and a browser notification if you allow it) when the time comes. Changing the date or time of a Failed or Missed post puts it back to Scheduled. Before you schedule, the dialog checks that video hosting is on and warns if it is not (`GET /api/media`). Videos up to 100 MB can be hosted.
@@ -388,3 +388,6 @@ Facts are tagged *from you*, *from your material* or *not verified*. Studio has 
 - **Caption in a white box** (a switch): captions sit in a white box low on the screen, dark text with the highlighted words, and each scene's graphic is fitted into the space above it. **Create video like reference** switches it on when the reference has caption boxes.
 - **Presenter in the corner** (Studio → AI director): one of your cartoon clips in a round frame at the right, left or centre, popping in and out per scene. With a story plan it appears only on the scenes where the plan wants a presenter and on the side it names; without a plan it is on every scene. Clips are picked by keyword or by Claude (the same way as scene clips), never the same clip twice in a row. The clip is shown as a round frame, not cut out of its background.
 - Not built: the balance-scale picture, the step tracker at the bottom, the "DAY" tag and the brand badge as a reusable setting.
+
+
+The old `/api/media` hosting route still exists in the Worker but Studio no longer uses it.

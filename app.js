@@ -5379,7 +5379,7 @@
   }
   const HOSTED_URLS = new Map(); // script id -> { url, at }
   /** Put the finished video where the networks can fetch it, then publish to each chosen network. Returns { net: { ok, msg } }. */
-  async function publishPost(p, announce) {
+  async function publishPost(p, announce, onProgress) {
     const sc = S.scripts.find((x) => x.id === p.scriptId);
     p.status = "posting";
     p.results = p.results || {};
@@ -5404,8 +5404,10 @@
         throw new Error(
           "Your browser saved the video as WebM. Instagram, LinkedIn and Facebook need MP4.",
         );
-      if (!h || Date.now() - h.at > 5 * 864e5) {
-        h = { url: await Social.host(r.blob, ext), at: Date.now() };
+      /* the stored file belongs to one Composio session, so it is only reused inside that session */
+      if (!h || h.session !== IG.session() || Date.now() - h.at > 2 * 36e5) {
+        const file = await Social.upload(r.blob, ext, onProgress);
+        h = { file, session: IG.session(), at: Date.now() };
         HOSTED_URLS.set(sc.id, h);
       }
       for (const n of need) {
@@ -5413,7 +5415,7 @@
           const msg = await Social.publish(n, {
             caption: p.caption || sc.title,
             title: sc.title,
-            videoUrl: h.url,
+            file: h.file,
             account: (p.accounts || {})[n],
           });
           p.results[n] = { ok: true, msg };
@@ -5615,7 +5617,6 @@
       <div class="lab">Where to post</div>
       ${signed ? "" : `<div class="state">${svg("link", 16)}<div><b>Sign in with Composio</b><span>Composio connects your Instagram, LinkedIn, Facebook and X accounts. You sign in once; Studio never sees your passwords.</span></div></div><button type="button" class="btn primary wide" id="shSign">${svg("link", 16)} Sign in with Composio</button>`}
       ${signed ? `<div class="shnets">${rows}</div><div class="row"><button type="button" class="linkbtn" id="shCheck">I connected one: check again</button></div>` : ""}
-      ${SH.host === false ? `<p class="warn small">Video hosting is not switched on for this site yet, so Instagram, LinkedIn and Facebook cannot fetch the video and a post to them would fail. Choose Schedule without picking a network to save it in the calendar as a reminder.</p>` : ""}
       ${SH.info ? `<p class="small okline">${esc(SH.info)}</p>` : ""}
       <label>Caption<textarea id="shCap" rows="5" maxlength="2200">${esc(SH.caption)}</textarea></label>
       <div class="seg" id="shMode"><button type="button" data-m="now" class="${SH.mode === "now" ? "on" : ""}">Post now</button><button type="button" data-m="later" class="${SH.mode === "later" ? "on" : ""}">Schedule</button></div>
@@ -5790,10 +5791,13 @@
         return;
       }
       SH.busy = true;
-      SH.msg = "Uploading the video and posting… keep this tab open.";
+      SH.msg = "Sending the video to Composio… keep this tab open.";
       SH.bad = false;
       drawShare();
-      await publishPost(p, false);
+      await publishPost(p, false, (f, msg) => {
+        const el = $("#shMsg");
+        if (el) el.textContent = msg + " " + Math.round(f * 100) + "%";
+      });
       SH.busy = false;
       const lines = nets.map((n) =>
         p.results[n]
