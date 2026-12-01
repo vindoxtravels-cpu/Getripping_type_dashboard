@@ -11,6 +11,18 @@ No build step. Start the **helper**, which serves the app and switches on Sign i
 
 then open **http://localhost:5174**. The first run installs the small `edge-tts` voice package if it is missing. (Python 3 is the only requirement.) You can still serve the folder with `python3 -m http.server 5174`, but Claude sign-in and Edge voices then stay off.
 
+Project notes for maintainers (architecture, decisions, constraints, gotchas, what is untested) are in [`MEMORY.md`](MEMORY.md).
+
+## What is in it (at a glance)
+
+- **Make video**: a canvas renderer (720×1280, 30 fps) records MP4/WebM in the browser; 25+ styles, 28 graphics, film looks, CRT/VHS, speed −2× to 2×, orbit flags, annotated explainer motion, motion graphics, scene composer, synthesized music and graphic sounds.
+- **Your own footage**: upload or link a video, auto captions that follow the voice (Whisper in the browser, English plus Indian languages with romanising), timeline with trim, silence and filler cuts, split into shorts, join videos, reframe (card, mixed, full), compress a multi-GB video.
+- **Scripts**: import from a reel link (frames, speech, Claude vision), knowledge base, hook-pattern learning loop (UCB1), story brief → video plan, reference-video style matching, virality score.
+- **AI**: Sign in with Claude through the local helper (works from the deployed site too), API key, Sign in with OpenRouter, Codex through the helper.
+- **Cartoon humour**: your own clip library, tagged by Claude, matched to scenes, presenter in a corner.
+- **Instagram**: read-only insights through Composio sign-in (no API key); posting and scheduling to Instagram, LinkedIn, Facebook and X through Composio.
+- **Hosting**: static site plus a small Cloudflare Worker; no database, no secrets.
+
 Everything you create is stored in the browser (`localStorage`). On a phone, use _Add to Home Screen_ to run it like an app.
 
 ## The six steps
@@ -106,7 +118,7 @@ What you get: views, accounts reached, new followers and interactions **compared
 
 ## Deploying to Cloudflare
 
-`wrangler.jsonc` serves the app as static assets and runs `worker.js` for `/api/oauth/*` (the sign-in relay). There are no secrets to set. `.assetsignore` keeps `bridge/`, `tests/`, `reference/` and the screenshots out of the public files.
+`wrangler.jsonc` serves the app as static assets and runs `worker.js` first for `/api/*` and `/m/*`. The Worker holds no secrets. Its routes: `/api/oauth/register` and `/api/oauth/token` (Composio sign-in relay), `/api/hf/*` (Whisper speech model files from Hugging Face, Whisper models only), `/api/fetch` (video links from a short list of hosts, up to 150 MB, every redirect re-checked), `/api/verba/session` (free Verba voice session), and the legacy `/api/media` and `/m/*` (R2 hosting, unused by Studio now). `_headers` sets `Cache-Control: no-cache` and the cross-origin isolation headers the speech model needs. `.assetsignore` keeps `bridge/`, `tests/`, `reference/` and the screenshots out of the public files.
 
 ```bash
 npx wrangler deploy
@@ -287,19 +299,9 @@ After a video is rendered, **Post or schedule** appears. Studio asks you to conn
 - The finished video is stored with **Composio**, not on this site: Studio sends it in pieces (about 700 KB each) into Composio's sandbox, which puts it back together, checks its size and SHA-256 and stores it. The networks then take that stored file through their Composio tools. No R2 bucket is needed. Limits: 60 MB per video, and a 20 MB video takes about 30 requests. X gets a post with a link to the stored file (a temporary Composio link).
 - Instagram posts a reel, LinkedIn a video post, Facebook a video on a Page you manage, and X a post with the caption and the video link (X's tools can't take a video file here). LinkedIn, Facebook and Instagram need MP4; if your browser saved WebM, only X is offered.
 - Scheduled posts are sent by Studio at their time **while it is open in your browser** (it checks every 30 s). Posts more than 6 hours late are marked Missed and wait for you to press Try again. Each network's result is kept, and Try again only repeats the ones that failed.
-- Schedule with no network picked saves the slot in the calendar as a **reminder**: Studio shows a message (and a browser notification if you allow it) when the time comes. Changing the date or time of a Failed or Missed post puts it back to Scheduled. Before you schedule, the dialog checks that video hosting is on and warns if it is not (`GET /api/media`). Videos up to 100 MB can be hosted.
+- Schedule with no network picked saves the slot in the calendar as a **reminder**: Studio shows a message (and a browser notification if you allow it) when the time comes. Changing the date or time of a Failed or Missed post puts it back to Scheduled. Videos up to 60 MB can be posted.
 
-To turn on video hosting, create the bucket once and bind it in `wrangler.jsonc`:
-
-```
-npx wrangler r2 bucket create vvisa-media
-```
-
-```jsonc
-"r2_buckets": [{ "binding": "MEDIA", "bucket_name": "vvisa-media" }]
-```
-
-Until then, posting says that hosting is not set up. Posting is separate from the read-only Insights tools: only the publishing tools listed in `instagram.js` can run.
+There is nothing to set up for posting: no R2 bucket and no keys. Posting is separate from the read-only Insights tools: only the publishing tools listed in `instagram.js` can run. Not verified against a real Instagram, LinkedIn, Facebook or X account: the flow was tested against a stand-in for Composio.
 
 ## Codex and OpenRouter keys
 
@@ -317,6 +319,8 @@ A reference video is turned into a script of its lines, not a summary. For a vid
 - `video.js`: the video engine (scene planner, animated renderer, effects, recorder, beat synthesizer)
 - `instagram.js`: Composio sign-in (OAuth with PKCE) and the Instagram client
 - `templates.js`: the ready-made templates. `indic.js`: Indian scripts to English letters. `compress.js`: the video compressor
+- `captions.js`: auto captions (Whisper in the browser, word times snapped to the sound). `cloud.js`: videos from links, Dropbox, Drive, GitHub. `refstyle.js`: measures a reference video's editing style. `vendor/transformers.min.js`: the speech library, served from the site itself
+- `_headers`: no-cache and cross-origin isolation headers. `package.json`: dev tooling only (formatting); the app has no build step
 - `social.js`: publishing to Instagram, LinkedIn, Facebook and X through Composio
 - `worker.js`, `wrangler.jsonc`, `.assetsignore`: the Cloudflare deployment and its Composio proxy
 - `post.js`: the film-look shader (dither, halftone, riso, pixel, thermal, duotone, X-ray)
@@ -334,6 +338,8 @@ A reference video is turned into a script of its lines, not a summary. For a vid
 - `tests/helper.test.js`: checks how a deployed site pairs with the helper. Run `node tests/helper.test.js`
 - `tests/worker.test.mjs`: checks the Worker's sign-in relay. Run `node tests/worker.test.mjs`
 - `tests/templates.test.js`, `tests/indic.test.js`, `tests/compress.test.js`: templates, romanising, compression estimates
+- `tests/captions_words.test.js`, `tests/refstyle.test.js`, `tests/story.test.js`: word-timed captions, reference style measuring, story plans
+- Run everything: `for t in tests/*.test.js; do node $t >/dev/null && echo ok $t || echo FAIL $t; done; node tests/worker.test.mjs; python3 tests/helper_check.py`
 - `tests/cuts.test.js`, `tests/virality.test.js`, `tests/carousel.test.js`, `tests/reference_script.test.js`: cuts and shorts, the score, carousels from captions, reference scripts
 - `tests/instagram.test.js`: checks the Composio sign-in and Instagram client against a stand-in for Composio. Run `node tests/instagram.test.js`
 
@@ -367,7 +373,6 @@ Auto captions now use a time for every word, not one time for a whole phrase, so
 
 Over your own video you can turn captions off, choose Top / Middle / Bottom, or place them anywhere with the two sliders. The `LINE 19` label and `@handle` no longer show on your own video unless you switch them on.
 
-
 ## Play, scrub and listen in the Studio
 
 Under the live preview there is a player: a scrubber, play/pause, one frame back or forward (hold the button to keep going, faster the longer you hold), and 5 seconds back or forward. Paused or scrubbing, your own video stays on the exact frame. Two switches play sound while you work: **Original audio** (your video's own sound) and **Music** (the background beat). A voice-over, if you made one, plays with them. Graphic sounds are only in the finished video.
@@ -389,5 +394,3 @@ Facts are tagged *from you*, *from your material* or *not verified*. Studio has 
 - **Presenter in the corner** (Studio → AI director): one of your cartoon clips in a round frame at the right, left or centre, popping in and out per scene. With a story plan it appears only on the scenes where the plan wants a presenter and on the side it names; without a plan it is on every scene. Clips are picked by keyword or by Claude (the same way as scene clips), never the same clip twice in a row. The clip is shown as a round frame, not cut out of its background.
 - Not built: the balance-scale picture, the step tracker at the bottom, the "DAY" tag and the brand badge as a reusable setting.
 
-
-The old `/api/media` hosting route still exists in the Worker but Studio no longer uses it.
