@@ -1,0 +1,61 @@
+# AGENTS.md: instructions and memory for any coding agent
+
+Use this when Claude is not available (Codex, Cursor, Gemini CLI, a human). It is the working memory for VVISA Studio. Read `MEMORY.md` for decisions and gotchas, `README.md` for features. Keep all three updated when you change behaviour.
+
+## Project in one paragraph
+A no-build, vanilla-JS web app: Discover → Scripts → Studio → Calendar → Insights → Remix. It renders 9:16 videos in the browser (canvas + MediaRecorder), reads Instagram insights and posts through Composio, and uses an LLM (Claude, OpenRouter, Codex) as "AI director". Deployed on Cloudflare (static assets + `worker.js`). A local Python helper (`bridge/server.py`) adds the user's own Claude Code, Edge voices, ffmpeg and speech-to-text.
+
+## Run, test, deploy
+```bash
+./bridge/start.sh                       # helper + app on http://localhost:5174 (Python 3 only)
+python3 -m http.server 5174             # app only, no Claude sign-in or Edge voices
+for t in tests/*.test.js; do node $t >/dev/null && echo ok $t || echo FAIL $t; done
+node tests/worker.test.mjs
+python3 tests/helper_check.py
+npx wrangler deploy                     # needs the user's Cloudflare login
+```
+Run all tests after any change; they must all pass. There is no build step and no bundler. Formatting is Prettier, so match the existing style.
+
+## Where things are
+| Area | Files |
+| --- | --- |
+| UI and app logic | `index.html`, `styles.css`, `app.js` |
+| Video engine (themes, effects, graphics, music, recorder) | `video.js`, `post.js`, `crt.js` |
+| AI clients | `ai.js` (Claude via helper or key, OpenRouter OAuth, Codex) |
+| Instagram + publishing | `instagram.js`, `social.js` |
+| Own-video tools | `captions.js`, `cloud.js`, `compress.js`, `indic.js`, `frames.js`, `clips.js`, `refstyle.js` |
+| Templates | `templates.js` and `THEMES`/`FORMATS` in `video.js` |
+| Pure logic (unit-tested) | `tools.js` |
+| Voice and helper bridge | `voice.js`, `helper.js`, `bridge/server.py`, `bridge/start.sh` |
+| Cloudflare | `worker.js`, `wrangler.jsonc`, `.assetsignore`, `_headers` |
+| Tests | `tests/` |
+
+## Rules you must follow
+1. **Never route Claude.ai credentials through a web page.** Anthropic forbids third-party Claude.ai login. "Sign in with Claude" means driving the user's own Claude Code through the helper. Hosted options are an API key or Sign in with OpenRouter.
+2. **Instagram goes through Composio only** (OAuth 2.1 PKCE, no API key, no Meta tokens). Insights use the read-only allow-list of four tools in `instagram.js`. Every call names its `account`. Publishing uses separate tools listed in the same file.
+3. **No secrets or real keys in the repo.** The Worker holds none. `bridge/.env`, `bridge/.sites`, `bridge/.venv/` stay git-ignored.
+4. **Do not use Lemo-Opuscar's docs or prompts** (CC BY-NC). Only its MIT code is adapted; see `THIRD_PARTY.md`.
+5. **Keep the helper locked down:** 127.0.0.1 only, Host/Origin checks, per-start token, allowed sites list, serve only app files. Do not add routes that skip these.
+6. **Be honest about what is untested.** Real Instagram/LinkedIn/Facebook/X posting, real OpenRouter calls and the Codex routes were only tested against stand-ins.
+7. **Do not commit or push without the user's say-so.** Run `git push` on its own. Do not start servers and leave them running.
+8. **Do not add personal data** (names, emails) to requests sent to outside services.
+
+## Known pitfalls
+- `ai.js` defines `const URL` (the Anthropic address), shadowing the global: use `window.URL`.
+- Composio replies come under `data_preview`, `data` or `response_data`: normalise, and show real per-tool errors instead of zeros.
+- The helper must swallow BrokenPipe/ConnectionReset and return 403 for disallowed origins.
+- Rendering runs in real time; the tab must stay open. Scheduled posts fire only while Studio is open.
+- Whisper in the browser needs the COOP/COEP headers in `_headers`. Safari cannot reach the helper from an https page.
+- Instagram insight windows are 30 days at most.
+- Files are versioned with query strings in `index.html` so a deploy is never half-cached; bump them when you change a script.
+
+## How to add common things
+- **A template or look:** add a `T(...)` line to `THEMES` in `video.js`, list it in `FORMATS`, add a `case` in `drawLook()` if it has a `look`. Run `node tests/templates.test.js`.
+- **A graphic or effect:** add it to the options tables (`FX_OPTIONS`, `SWITCHES`, `PRESETS`) in `video.js`, teach the AI director prompt in `ai.js` about it.
+- **A hook pattern:** extend the pattern list in `tools.js` and the tests in `tests/tools.test.js`.
+- **A Worker route:** add it in `worker.js`, add `/path/*` to `run_worker_first` in `wrangler.jsonc` if it is not under `/api/`, and cover it in `tests/worker.test.mjs`.
+
+## Current state (2026-12-01)
+- HEAD is the docs commit after `c0a44a2`; all tests pass.
+- Not built: balance-scale picture, bottom step tracker, "DAY" tag and brand badge as a setting in the explainer layout; the story plan's graphic/sound/presenter fields are guidance, not drawn one-to-one.
+- Open question for the user: pushing to GitHub `main` and redeploying to Cloudflare are done only when they ask.
