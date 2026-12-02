@@ -5992,12 +5992,13 @@
   const keepLen = (keep) => keep.reduce((a, k) => a + (k[1] - k[0]), 0);
   function drawFootage(ctx, p, t, fx, s, st) {
     const f = p.footage,
-      seg = f.keep && f.keep.length ? srcSeg(f.keep, t) : null,
+      rate = f.rate || 1, // playback speed of your own video: output second t is source second t * rate
+      seg = f.keep && f.keep.length ? srcSeg(f.keep, t * rate) : null,
       cur = seg && f.clips && f.clips[seg[1]] ? f.clips[seg[1]] : f, // videos joined end to end each have their own player
       e = footEl(cur),
       v = e.v,
       dur = v.duration && isFinite(v.duration) ? v.duration : cur.duration || 1,
-      want = seg ? seg[0] : (t + (f.start || 0)) % dur,
+      want = seg ? seg[0] : (t * rate + (f.start || 0)) % dur,
       mode = (s && s.footMode) || "full",
       prevM =
         s && s.index > 0 ? p.scenes[s.index - 1].footMode || "full" : mode;
@@ -6023,7 +6024,7 @@
     if (!f.keep && dur > 2 && drift < -dur / 2) drift += dur; // the clock wrapped round the end
     /* the next joined video gets ready a moment early, so there is no black frame when it takes over */
     if (seg && f.clips && f.clips.length > 1) {
-      const nx = srcSeg(f.keep, t + 1.5);
+      const nx = srcSeg(f.keep, (t + 1.5) * rate);
       if (nx[1] !== seg[1] && f.clips[nx[1]]) {
         const e2 = footEl(f.clips[nx[1]]);
         e2.on = false;
@@ -6059,7 +6060,8 @@
           : drift < -0.12
             ? 0.9
             : 1;
-      if (v.playbackRate !== r) v.playbackRate = r;
+      const pr = Math.max(0.25, Math.min(4, r * rate));
+      if (v.playbackRate !== pr) v.playbackRate = pr;
     }
     /* keep a recent picture: if the video stalls or seeks, this is shown instead of a black hole */
     const nowMs = performance.now();
@@ -6179,6 +6181,7 @@
     const g = ac.createGain();
     g.gain.value = duck ? 0.3 : 0.8;
     g.connect(dest);
+    const rate = p.footage.rate || 1;
     if (p.footage.keep && p.footage.keep.length) {
       /* cut or joined videos: play each kept part one after the other */
       let at = 0;
@@ -6188,7 +6191,8 @@
           const s2 = ac.createBufferSource();
           s2.buffer = buf;
           s2.connect(g);
-          s2.start(ac.currentTime + at, a, Math.max(0.05, b - a));
+          s2.playbackRate.value = rate;
+          s2.start(ac.currentTime + at / rate, a, Math.max(0.05, b - a));
         }
         at += b - a;
       });
@@ -6199,6 +6203,7 @@
     if (!buf) return null;
     src.buffer = buf;
     src.loop = true;
+    src.playbackRate.value = rate;
     src.connect(g);
     src.start(0, (p.footage.start || 0) % Math.max(0.1, buf.duration));
     return src;

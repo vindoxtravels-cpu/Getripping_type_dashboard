@@ -3399,9 +3399,11 @@
             ),
           )
       : null;
+    const rate = Math.max(0.5, Math.min(2, +f.rate || 1));
     return {
       url,
-      duration: keep ? keepLen(keep) : m.duration,
+      rate,
+      duration: (keep ? keepLen(keep) : m.duration) / rate,
       keep,
       clips: more.length
         ? [{ url, duration: m.duration }].concat(
@@ -3485,12 +3487,15 @@
       }
       lines = pick.map((i) => {
         const c = sc.captions[i];
+        const rt = foot.rate || 1;
         return foot.keep
           ? Object.assign({}, c, {
-              start: mapOut(foot.keep, c.start, c.clip),
-              end: mapOut(foot.keep, c.end, c.clip),
+              start: mapOut(foot.keep, c.start, c.clip) / rt,
+              end: mapOut(foot.keep, c.end, c.clip) / rt,
             })
-          : c;
+          : rt !== 1
+            ? Object.assign({}, c, { start: c.start / rt, end: c.end / rt })
+            : c;
       });
     }
     const caps = lines ? Captions.timings(lines, foot.duration) : null;
@@ -3911,6 +3916,14 @@
                   )
                   .join("")}</div></div>`
           }
+          <div class="fxrow"><span>Video speed</span><div class="seg" id="footRate">${[
+            0.5, 0.75, 1, 1.25, 1.5, 2,
+          ]
+            .map(
+              (n) =>
+                `<button type="button" data-rate="${n}" class="${(+sc.footage.rate || 1) === n ? "on" : ""}" ${dis}>${n}×</button>`,
+            )
+            .join("")}</div></div>
           <div class="fxrow"><span>Zoom</span><div class="seg" id="footZoom">${[
             1, 1.25, 1.5, 2,
           ]
@@ -4226,6 +4239,13 @@
         (b.onclick = () =>
           change(() => {
             sc.footage.shape = b.dataset.shape;
+          })),
+    );
+    $$("#footRate [data-rate]").forEach(
+      (b) =>
+        (b.onclick = () =>
+          change(() => {
+            sc.footage.rate = +b.dataset.rate;
           })),
     );
     $$("#footZoom [data-zoom]").forEach(
