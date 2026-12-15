@@ -29,7 +29,7 @@
   const MEDIA =
     (HOSTED
       ? ""
-      : "https://getripping-type-dashboard.vindoxtravels.workers.dev") +
+      : "https://app.vvisa-studio.workers.dev") +
     "/api/media";
   let conn = {}; // toolkit -> [{ id, name, igId }]
   let loaded = false;

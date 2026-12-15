@@ -801,6 +801,10 @@ input[type="time"] {
   background: var(--glass);
   border: 1px solid var(--line);
 }
+.seg.wrap {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 .seg button {
   padding: 7px 14px;
   border-radius: 9px;
