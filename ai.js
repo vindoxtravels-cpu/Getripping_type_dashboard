@@ -2,6 +2,7 @@
  *   • Sign in: the local helper runs YOUR signed-in Claude Code (your Claude plan, no API key).
  *   • API key: your key goes straight from this browser to Anthropic.
  * Powers: script import, scene direction and "make one like this".
+ * Other AI directors: OpenRouter (OAuth), and through the helper Codex, Cursor, Antigravity and local model servers.
  */
 (() => {
   "use strict";
@@ -30,7 +31,11 @@
   ];
   /* "Sign in with Claude" runs Claude Code on your own computer, so it can only work from localhost. */
   const HOSTED = !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  /* AI tools on your own computer that the helper can ask (bridge/providers.py) */
+  const TOOLS = { cursor: "Cursor", antigravity: "Antigravity", local: "Local model" };
   const state = {
+    tool: {}, // id -> the last status the helper reported
+    toolModel: {}, // id -> chosen model
     mode: HOSTED ? "key" : "signin", // a deployed site starts on the API key until it is paired with the helper
     key: "",
     model: MODELS[0][0],
@@ -62,6 +67,7 @@
       if (p.model) state.model = p.model;
       if (p.alias) state.alias = p.alias;
       if (p.orModel) state.orModel = p.orModel;
+      if (p.toolModel) state.toolModel = p.toolModel;
     } catch (e) {
       /* storage blocked */
     }
@@ -92,6 +98,7 @@
           model: state.model,
           alias: state.alias,
           orModel: state.orModel,
+          toolModel: state.toolModel,
         }),
       );
       sessionStorage.removeItem(KEY);
@@ -133,6 +140,21 @@
   }
 
   /* ---------- connection state ---------- */
+  const toolReady = (id) =>
+    !!(state.tool[id] && state.tool[id].installed && state.tool[id].loggedIn);
+  /** The model to ask: the one chosen, if the tool still offers it, else the first (Claude models are listed first). */
+  function toolModel(id) {
+    const rows = (state.tool[id] && state.tool[id].models) || [],
+      saved = state.toolModel[id];
+    return rows.some((m) => m.id === saved) ? saved : rows[0] ? rows[0].id : "";
+  }
+  async function refreshTool(id) {
+    try {
+      state.tool[id] = await Helper.call("/api/tool/" + id + "/status");
+    } catch (e) {
+      state.tool[id] = null;
+    }
+  }
   async function refresh() {
     const s = await Helper.session(true);
     if (!s.available) {
@@ -140,8 +162,11 @@
       state.ready = false;
       state.codex = null;
       state.codexReady = false;
+      state.tool = {};
       return status();
     }
+    /* only the tool in use: some of these take a few seconds to answer */
+    if (TOOLS[state.mode]) await refreshTool(state.mode);
     try {
       const cx = await Helper.call("/api/codex/status");
       state.codex = cx;
@@ -173,6 +198,7 @@
       paired: !!(h && h.paired),
       claude: state.claude,
       codex: state.codex,
+      tool: state.tool,
       hasKey: !!state.key,
       orConnected: !!state.orKey,
       orModel: state.orModel,
@@ -181,7 +207,9 @@
     };
   }
   const configured = () =>
-    state.mode === "signin"
+    TOOLS[state.mode]
+      ? toolReady(state.mode)
+      : state.mode === "signin"
       ? state.ready
       : state.mode === "codex"
         ? state.codexReady
@@ -189,7 +217,12 @@
           ? !!state.orKey
           : !!state.key;
   const label = () =>
-    state.mode === "codex"
+    TOOLS[state.mode]
+      ? TOOLS[state.mode] +
+        (toolModel(state.mode)
+          ? " · " + toolModel(state.mode).split("|").pop().split("/").pop()
+          : "")
+      : state.mode === "codex"
       ? "Codex"
       : state.mode === "openrouter"
         ? "OpenRouter · " + (state.orModel || "pick a model").split("/").pop()
@@ -223,6 +256,31 @@
     } catch (e) {
       throw new AIError(e.message, { offline: e.offline, status: e.status });
     }
+  }
+  async function viaTool(system, user, max, images) {
+    const id = state.mode;
+    try {
+      return (
+        await Helper.call("/api/tool/" + id + "/ask", {
+          method: "POST",
+          body: { system, user, max, images, model: toolModel(id) },
+        })
+      ).text;
+    } catch (e) {
+      throw new AIError(e.message, { offline: e.offline, status: e.status });
+    }
+  }
+  async function needTool() {
+    const id = state.mode;
+    if (toolReady(id)) return;
+    await refresh();
+    if (!toolReady(id))
+      throw new AIError(
+        id === "local"
+          ? "Start a model server on your computer first."
+          : "Sign in with " + TOOLS[id] + " first.",
+        { nokey: true },
+      );
   }
   async function viaKey(system, user, max, images) {
     let res;
@@ -439,6 +497,11 @@
     return text;
   }
   async function ask({ system, user, max = 1500, json = false }) {
+    if (TOOLS[state.mode]) {
+      await needTool();
+      const t = await viaTool(system, user, max);
+      return json ? extractJson(t) : t;
+    }
     if (state.mode === "signin") {
       if (!state.ready) {
         await refresh();
@@ -469,6 +532,11 @@
 
   /** Like ask(), but Claude also sees images (JPEG frames as base64). */
   async function askVision({ system, user, images, max = 3500, json = false }) {
+    if (TOOLS[state.mode]) {
+      await needTool();
+      const t = await viaTool(system, user, max, images);
+      return json ? extractJson(t) : t;
+    }
     if (state.mode === "signin") {
       if (!state.ready) {
         await refresh();
@@ -1262,9 +1330,20 @@ Return {"title":"...","summary":"one sentence","facts":[{"text":"...","origin":"
     mode: () => state.mode,
     setMode(m) {
       state.mode =
-        m === "key" || m === "openrouter" || m === "codex" ? m : "signin";
+        m === "key" || m === "openrouter" || m === "codex" || TOOLS[m]
+          ? m
+          : "signin";
       persist();
     },
+    TOOLS,
+    refreshTool,
+    toolModel,
+    setToolModel(id, model) {
+      state.toolModel[id] = String(model || "");
+      persist();
+    },
+    toolLogin: (id) =>
+      Helper.call("/api/tool/" + id + "/login", { method: "POST", body: {} }),
     orSignIn,
     orSetKey,
     codexLogin: () =>

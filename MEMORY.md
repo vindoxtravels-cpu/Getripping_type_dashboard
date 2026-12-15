@@ -25,6 +25,7 @@ A no-build vanilla-JS web app: Discover → Scripts → Studio → Calendar → 
 - Virality score is a transparent 100-point rubric, capped below 100.
 
 ## Gotchas
+- Cloudflare names (2026-12-15): the live app is the `app` Worker at app.vvisa-studio.workers.dev, so `wrangler.jsonc` says `"name": "app"`. Workers Builds only builds when that name matches the Worker it is connected to; the old `getripping-type-dashboard` Worker is the previous name. The helper side of the Cursor, Antigravity and Local options (`/api/tool/...` in the bridge) was never pushed here, so those options show "The helper can't do this yet" until it is.
 - Designed graphics (2026-12-15): `sc.design = {key, sets, at}` is made by `AI.design` (one storyboard call, then one call per set, 3 at a time) and attached in `plan()` via `attachDesign`. SVG layers are sanitised, rasterised once and cached (`DESIGN_IMG`); `ReelVideo.prepare(plan)` must run before preview or record. `num` already exists in `video.js`, so the design code uses `dnum`. Only tested with a hand-written design and a stubbed `ask`, not a live Claude call or a real browser recording.
 - `ai.js` has `const URL` (Anthropic address) shadowing the global: use `window.URL`.
 - Prettier reformats JS; patch scripts must match formatted text.

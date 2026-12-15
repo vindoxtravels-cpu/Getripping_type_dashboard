@@ -1201,7 +1201,7 @@
     const ai = $("#aiCard"),
       on = AI.configured();
     ai.className = "igcard aicard" + (on ? " on" : "");
-    ai.innerHTML = `<span class="av">${svg(on ? "sparkles" : "key", 17)}</span><span class="who"><b>${on ? "Claude connected" : "Connect Claude"}</b><small>${on ? esc(AI.label()) : "Sign in or add a key"}</small></span>`;
+    ai.innerHTML = `<span class="av">${svg(on ? "sparkles" : "key", 17)}</span><span class="who"><b>${on ? (["signin", "key"].includes(AI.mode()) ? "Claude connected" : "AI connected") : "Connect Claude"}</b><small>${on ? esc(AI.label()) : "Sign in or add a key"}</small></span>`;
   }
   function renderChrome() {
     const st = STAGES[S.stage];
@@ -7100,6 +7100,137 @@
         }
       };
   }
+  /* Cursor, Antigravity and local models: programs on your own computer, reached through the helper */
+  const TOOL_HELP = {
+    cursor: {
+      missing:
+        "Install Cursor’s command-line program (now called Grok Build) from x.ai/cli, then press Check again.",
+      about:
+        "A Terminal window opens on your computer and your browser asks you to sign in to your Cursor account. Then press Check again. Studio never sees your password.",
+      ok: "Uses your Cursor plan through its command-line program on this computer, with every tool switched off. The list shows the models your plan offers. It can’t look at pictures.",
+    },
+    antigravity: {
+      missing:
+        "Install the Antigravity CLI (agy) from antigravity.google, then press Check again.",
+      about:
+        "A Terminal window opens on your computer running Antigravity. Choose Google sign-in there, then press Check again. Studio never sees your password.",
+      ok: "Uses your Google plan through the Antigravity CLI on this computer, with every tool switched off. It can’t look at pictures.",
+    },
+    local: {
+      missing:
+        "Start Ollama, LM Studio (turn on its local server) or llama-server on this computer, then press Check again.",
+      ok: "Runs on this computer: nothing is sent to an outside service and nothing is billed. Small models follow instructions less reliably, and looking at pictures needs a vision model.",
+    },
+  };
+  function renderTool() {
+    const id = AI.mode(),
+      box = $("#aiToolBox");
+    if (!AI.TOOLS[id]) return;
+    const st = AI.status(),
+      t = st.tool[id],
+      name = AI.TOOLS[id],
+      help = TOOL_HELP[id];
+    const state = (cls, icon, title, text) =>
+      `<div class="state ${cls}">${svg(icon, 16)}<div><b>${title}</b><span>${text}</span></div></div>`;
+    const check = `<div class="row end"><button type="button" class="btn" id="tlCheck">Check again</button></div>`;
+    let html;
+    if (!st.helper)
+      html =
+        state(
+          "off",
+          "link",
+          esc(name) + " runs through the helper",
+          `Start it in the project folder with <code>./bridge/start.sh${AI.hosted ? " --allow " + esc(location.origin) : ""}</code>, then connect it under Sign in.`,
+        ) + check;
+    else if (t === undefined) html = state("", "link", "Checking…", "");
+    else if (!t)
+      html =
+        state(
+          "off",
+          "x",
+          "The helper can’t do this yet",
+          "Stop it and start <code>./bridge/start.sh</code> again so it picks up the update.",
+        ) + check;
+    else if (!t.installed)
+      html =
+        state(
+          "off",
+          "x",
+          id === "local"
+            ? "No model server is running"
+            : esc(name) + " isn’t installed",
+          help.missing,
+        ) + check;
+    else if (!t.loggedIn)
+      html =
+        state("", "key", "Sign in with " + esc(name), help.about) +
+        `<button type="button" class="btn primary wide" id="tlSign">${svg("sparkles", 16)} Sign in with ${esc(name)}</button>` +
+        check;
+    else
+      html =
+        state(
+          "ok",
+          "check",
+          id === "local"
+            ? "Model server found"
+            : "Signed in with " + esc(name),
+          help.ok,
+        ) +
+        `<label>Model<select id="tlModel">${t.models.map((m) => `<option value="${esc(m.id)}" ${m.id === AI.toolModel(id) ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select></label>` +
+        `<div class="row end"><button type="button" class="btn" id="tlCheck" style="margin-right:auto">Refresh list</button><button type="button" class="btn primary" id="tlTest">Test</button></div>`;
+    box.innerHTML = html;
+    const again = async () => {
+      await AI.refresh();
+      renderTool();
+      renderRailCards();
+      applyAiChange();
+    };
+    const chk = $("#tlCheck");
+    if (chk)
+      chk.onclick = async () => {
+        busy(chk, true, "Checking…");
+        await again();
+      };
+    const sg = $("#tlSign");
+    if (sg)
+      sg.onclick = async () => {
+        busy(sg, true, "Opening sign-in…");
+        try {
+          await AI.toolLogin(id);
+          apiMsg("Finish signing in, then press Check again.");
+        } catch (err) {
+          apiMsg(err.message, "bad");
+        } finally {
+          busy(sg, false);
+        }
+      };
+    const sel = $("#tlModel");
+    if (sel)
+      sel.onchange = () => {
+        AI.setToolModel(id, sel.value);
+        renderRailCards();
+      };
+    const tt = $("#tlTest");
+    if (tt)
+      tt.onclick = async () => {
+        busy(tt, true, "Asking " + name + "…");
+        apiMsg("Asking the model to say OK…");
+        try {
+          await AI.test();
+          apiMsg("Connected. The model answered.", "ok");
+        } catch (err) {
+          apiMsg(err.message, "bad");
+        } finally {
+          busy(tt, false);
+        }
+      };
+    if (st.helper && t === undefined)
+      AI.refreshTool(id).then(() => {
+        if (AI.mode() !== id) return;
+        renderTool();
+        renderRailCards();
+      });
+  }
   function renderAiTabs() {
     const m = AI.mode();
     $$("#aiTabs [data-mode]").forEach((b) =>
@@ -7109,8 +7240,10 @@
     $("#aiKeyBox").hidden = m !== "key";
     $("#aiOrBox").hidden = m !== "openrouter";
     $("#aiCodexBox").hidden = m !== "codex";
+    $("#aiToolBox").hidden = !AI.TOOLS[m];
     if (m === "openrouter") renderOpenRouter();
     if (m === "codex") renderCodex();
+    if (AI.TOOLS[m]) renderTool();
     const hn = $("#aiHostNote");
     hn.hidden = !AI.hosted;
     if (AI.hosted)

@@ -1,5 +1,5 @@
 {
-  "name": "getripping-type-dashboard",
+  "name": "app",
   "main": "worker.js",
   "compatibility_date": "2025-09-01",
   "assets": {
