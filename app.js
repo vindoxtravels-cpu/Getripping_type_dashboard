@@ -400,7 +400,19 @@
     try {
       localStorage.setItem("gr_state", JSON.stringify(S));
     } catch (e) {
-      /* storage blocked */
+      /* storage blocked, or full: the oldest scene drawings by Claude go first (they are drawn again when needed) */
+      const old = S.scripts
+        .filter((sc) => sc.design)
+        .sort((a, b) => (a.design.at || 0) - (b.design.at || 0));
+      while (old.length) {
+        delete old.shift().design;
+        try {
+          localStorage.setItem("gr_state", JSON.stringify(S));
+          return;
+        } catch (e2) {
+          /* still full */
+        }
+      }
     }
   };
   save();
@@ -1043,7 +1055,9 @@
       brief: { hook: brief.hook, storyline: brief.storyline, audience: brief.audience, tone: brief.tone, duration: brief.duration, cta: brief.cta },
       scenes: spoken.map((s) => ({ purpose: s.purpose, start: s.start, end: s.end, visual: s.visual, graphic: s.graphic, keywords: s.keywords, camera: s.camera, transition: s.transition, sfx: s.sfx, character: s.character })),
     };
-    sc.dir = spoken.map((s) => ({ motif: s.motif || undefined, emphasis: s.keywords }));
+    /* the plan's graphic for each scene goes to the video, not only into the notes */
+    const BP_GFX = { comparison: "compare", number: "counter", steps: "steps", timeline: "timeline", map: "flags", question: "callout", list: "process", quote: "headline" };
+    sc.dir = spoken.map((s) => ({ motif: s.motif || undefined, emphasis: s.keywords, gfx: BP_GFX[s.graphic] || undefined }));
     fitFormat(sc);
     addScript(sc);
     return sc;
@@ -2996,18 +3010,24 @@
 
   /** The graphics ticked for a script: none unless the scene composer is on. */
   const gfxOn = (fx) =>
-    fx.graphic !== "scene"
+    fx.graphic !== "scene" && fx.graphic !== "designed"
       ? []
       : Array.isArray(fx.gset) && fx.gset.length
         ? fx.gset
         : RV.GFX.map((g) => g[0]);
   function setGfx(fx, list) {
     fx.gset = list;
-    fx.graphic = list.length ? "scene" : "none";
+    fx.graphic = list.length ? (fx.graphic === "designed" ? "designed" : "scene") : "none"; // designed lines without a drawing use these
   }
   /** What Claude is told about every effect, so the AI director can use all of them well. */
   const DIRECTOR_CATALOG = () => ({
     motifs: RV.MOTIFS,
+    /* the animated graphics the video can build, so Claude picks one for each beat of the script */
+    graphics: {
+      hero: RV.GFX.filter((g) => g[2] === "hero").map((g) => g[0]),
+      small: RV.GFX.filter((g) => g[2] === "small").map((g) => g[0]),
+      enters: ["pop", "left", "right", "up", "drop", "flip", "zoom"],
+    },
     switches: RV.SWITCHES.map(([k]) => k).filter(
       (k) => k !== "motifs" && k !== "clips",
     ),
@@ -3016,7 +3036,7 @@
       "layout: center is the default; top puts a small caption at the top with visuals below (explainers, annotated screens); bottom puts bold subtitles over footage or cartoon clips.",
       "mark: how emphasised words are marked: pill (highlight), underline, circle (key term), strike (something wrong or a myth), stamp (proof, warning), tag (label).",
       "annot: reticle, radar and marks add annotation graphics for analysis or investigation topics; none otherwise.",
-      "graphic: scene builds a finished illustration for each line in the template's own style (note card, dial, check, stat chips, style props); auto builds a single animated graphic (counting ring, bar chart, versus, steps, shape); none keeps the template's own decoration. Use scene with UI, Claymation, Paper cutouts, Markers and pencils, Chalkboard, Comic book, Pixel art or Retro 80s.",
+      "graphic: designed has Claude draw a custom illustrated scene for each idea of the script and animates it on the spoken words (objects land on their words, numbers roll up, stamps, arrows, camera moves): the best choice for faceless explainers and Motion graphics. scene builds a finished illustration for each line in the template's own style (note card, dial, check, stat chips, style props); auto builds a single animated graphic (counting ring, bar chart, versus, steps, shape); none keeps the template's own decoration. Use scene with UI, Claymation, Paper cutouts, Markers and pencils, Chalkboard, Comic book, Pixel art or Retro 80s.",
       "Motion graphics rules (from the Motion Design skill): every scene should transform into the next (use transition morph, not dissolves); keep the subject dead centre; something always moves; fast first, then slow; one idea per scene; short sentence-case captions; light and dark alternating helps. Switch sfx (sound design) on for these: soft pops on scene changes, tonal clicks on steps and counters, whooshes only for movement.",
       "orbit: chips (flags or icons) circling the scene icon, good when countries or tools are listed.",
       "look: a whole-picture style (dither, halftone, riso, pixel, thermal, duotone, xray); none keeps it clean. Avoid it for readable explainers.",
@@ -3544,6 +3564,26 @@
             : "Working…"
           : "Not started";
   }
+  /** Which script and template a design was drawn for: a changed line or template needs new drawings. */
+  const designKey = (sc) =>
+    sc.style.theme + "|" + sc.blocks.map((b) => b.text.trim()).join("|");
+  const wantsDesign = (sc) =>
+    sc.style.fx.graphic === "designed" && !sc.footage && (!sc.design || sc.design.key !== designKey(sc));
+  /** Claude designs each idea of the script as its own animated scene (see AI.design). Lines it could not draw keep the
+   * ready-made scene graphics. */
+  async function designScript(sc, say) {
+    const th = themeByName(sc.style.theme) || RV.THEMES[0];
+    const d = await AI.design({
+      title: sc.title,
+      blocks: sc.blocks,
+      theme: { name: th.name, bg: th.bg, fg: th.fg, ac: th.ac, ac2: th.ac2 },
+      kit: RV.DESIGN,
+      onStatus: say,
+    });
+    sc.design = { key: designKey(sc), sets: d.sets, at: Date.now() };
+    save();
+    return d;
+  }
   /** Direct the video with Claude: theme, pace, effects and icons for every scene. onDone replaces the redraw of the Studio. */
   async function directScript(sc, btn, onDone) {
     if (!AI.configured()) {
@@ -3589,6 +3629,19 @@
                 .filter(Boolean)
                 .slice(0, 5)
             : [],
+          /* Claude's beats for this line: short pieces, each with the graphic that shows what it says */
+          beats: Array.isArray(s.beats)
+            ? s.beats
+                .filter((x) => x && typeof x.text === "string" && x.text.trim())
+                .slice(0, 4)
+                .map((x) => ({
+                  text: x.text.slice(0, 200),
+                  graphic: String(x.graphic || ""),
+                  small: Array.isArray(x.small) ? x.small.map(String).slice(0, 2) : [],
+                  focus: String(x.focus || "").slice(0, 40),
+                  enter: String(x.enter || ""),
+                }))
+            : [],
         };
       });
       if (useClips && clipMetas().length) {
@@ -3618,6 +3671,18 @@
         if (REFS.has(sc.id)) sc.refNote = d.styleNote; // later runs keep matching it without the frames
       }
       if (keepLay) sc.style.fx.layout = keepLay;
+      if (wantsDesign(sc)) {
+        const say = (m) => {
+          if (btn) btn.innerHTML = `<span class="spin"></span> ${esc(m)}`;
+        };
+        say("Claude is designing the scenes…");
+        try {
+          await designScript(sc, say);
+        } catch (err) {
+          if (err && err.nokey) throw err;
+          toast("Claude could not draw the scenes, so the ready-made graphics are used: " + err.message);
+        }
+      }
       invalidate(sc);
       save();
       await ensureClips(sc);
@@ -4517,7 +4582,7 @@
       gS.onclick = () =>
         change(() => {
           sc.style.fx.gshuffle = (sc.style.fx.gshuffle || 0) + 1;
-          if (sc.style.fx.graphic !== "scene")
+          if (sc.style.fx.graphic !== "scene" && sc.style.fx.graphic !== "designed")
             setGfx(
               sc.style.fx,
               RV.GFX.map((g) => g[0]),
@@ -4990,6 +5055,14 @@
     );
     await sleep(180);
     P.steps = [2, 2, 1, 0];
+    if (wantsDesign(sc) && AI.configured()) {
+      plog(sc, "Visuals: Claude is designing each scene");
+      try {
+        await designScript(sc, (m) => plog(sc, "Visuals: " + m));
+      } catch (err) {
+        plog(sc, "Visuals: Claude could not draw the scenes, so the ready-made graphics are used (" + err.message + ")");
+      }
+    }
     const plan = planFor(sc);
     plog(sc, `Visuals: ${plan.scenes.length} scenes in ${sc.style.theme}`);
     paint(sc);

@@ -25,6 +25,7 @@ A no-build vanilla-JS web app: Discover → Scripts → Studio → Calendar → 
 - Virality score is a transparent 100-point rubric, capped below 100.
 
 ## Gotchas
+- Designed graphics (2026-12-15): `sc.design = {key, sets, at}` is made by `AI.design` (one storyboard call, then one call per set, 3 at a time) and attached in `plan()` via `attachDesign`. SVG layers are sanitised, rasterised once and cached (`DESIGN_IMG`); `ReelVideo.prepare(plan)` must run before preview or record. `num` already exists in `video.js`, so the design code uses `dnum`. Only tested with a hand-written design and a stubbed `ask`, not a live Claude call or a real browser recording.
 - `ai.js` has `const URL` (Anthropic address) shadowing the global: use `window.URL`.
 - Prettier reformats JS; patch scripts must match formatted text.
 - Composio replies: normalise `data_preview`/`data`/`response_data`; surface real per-tool errors, never silent n/a.

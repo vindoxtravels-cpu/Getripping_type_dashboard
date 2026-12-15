@@ -695,6 +695,8 @@
     Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : [];
   const SYS =
     "You are a short-form video scriptwriter. You reply with only a JSON object, no prose and no code fences.";
+  const DSYS =
+    "You are a motion designer and illustrator for short vertical videos. You reply with only a JSON object, no prose and no code fences.";
 
   /** Turn a caption or transcript into a fresh script in the creator's own words. */
   /** Scripts written by itself from what has worked: each one follows a hook pattern chosen by the learning loop and comes with
@@ -891,26 +893,35 @@ Return {"scenes":[{"clip":"<id>","start":0,"why":"..."}]} with exactly ${scenes.
             .join("\n") +
           "\n"
         : "";
+    const G = catalog.graphics || null,
+      beatAsk = G
+        ? `"beats": the scene's line cut into 1 to 3 short pieces in order, about 3 to 7 words each (1 to 2 seconds of speech), copying the words exactly so the pieces together are the whole line. For each piece give "text"; "graphic", the one big animated graphic that shows what THIS piece says, from: ${G.hero.join(", ")} (choose it from the meaning of the words, not at random: a figure gets counter, donut or gauge, two things set against each other get compare, a process or list gets steps, process or checklist, dates get timeline or calendar, countries get flags, money gets money, growth gets bars or trend, a bold claim gets headline or callout; never the same graphic in two pieces in a row; "none" only when the words alone are stronger); "small", 0 to 2 supporting graphics from: ${G.small.join(", ")}; "focus", the one word in the piece the graphic lands on as it is spoken; "enter", how it comes in: ${G.enters.join(", ")}. Keep the cuts fast and on the meaning, like a punchy reel. `
+        : "";
     const body = `Direct the visuals for this short vertical video titled "${title}"${format ? ` (format: ${format})` : ""}.
 You are the art director and motion designer. Choose a coherent look; do not pick randomly. Make the hook land hardest, keep the middle varied but consistent, and make the last scene feel like a call to action.
 ${frames && frames.length ? `A REFERENCE VIDEO is shown as ${frames.length} frames in time order${refNote ? " (" + refNote + ")" : ""}. Match its motion style: where the caption sits, how words are emphasised, what graphics move, how scenes change, the colours, light or dark. Describe what you matched in "styleNote".\n` : ""}${refNote && !(frames && frames.length) ? "STYLE NOTE FROM A REFERENCE VIDEO TO MATCH: " + refNote + "\n" : ""}
-PER SCENE give: "motif" (an icon from ${catalog.motifs.join(", ")} or "none"), "emphasis" (1 to 3 words from that scene's text to mark), ${clips && clips.length ? `"clip" (a clip id from the library, matching the place the line talks about) and "start" (second to start from), ` : ""}and "why" (a few words).
+PER SCENE give: "motif" (an icon from ${catalog.motifs.join(", ")} or "none"), "emphasis" (1 to 3 words from that scene's text to mark), ${clips && clips.length ? `"clip" (a clip id from the library, matching the place the line talks about) and "start" (second to start from), ` : ""}${beatAsk}and "why" (a few words).
 OVERALL give: "theme" (one of ${themes.join(" | ")}), "pace" (Calm | Balanced | Punchy), "fx" using only these allowed values: ${JSON.stringify(fx)}, and "switches": the on/off effects to turn ON from ${catalog.switches.join(", ")} (the rest stay off).
 Notes on the effects:
 ${catalog.notes}
 ${presets && presets.length ? "Ready-made presets (you may start from one, then adjust): " + presets.join(", ") + ".\n" : ""}${lib}SCENES:
 ${scenes}
-Return {"scenes":[{"motif":"...","emphasis":["..."],"clip":"","start":0,"why":"..."}],"theme":"...","pace":"...","fx":{"caption":"...","transition":"...","camera":"...","particles":"...","layout":"...","mark":"...","annot":"...","graphic":"...","orbit":"...","look":"..."},"switches":["..."],"styleNote":"one or two sentences on the look you chose and why"} with exactly ${blocks.length} scenes in order.`;
+Return {"scenes":[{"motif":"...","emphasis":["..."],${G ? '"beats":[{"text":"...","graphic":"...","small":["..."],"focus":"...","enter":"..."}],' : ""}"clip":"","start":0,"why":"..."}],"theme":"...","pace":"...","fx":{"caption":"...","transition":"...","camera":"...","particles":"...","layout":"...","mark":"...","annot":"...","graphic":"...","orbit":"...","look":"..."},"switches":["..."],"styleNote":"one or two sentences on the look you chose and why"} with exactly ${blocks.length} scenes in order.`;
     const j =
       frames && frames.length
         ? await askVision({
             json: true,
-            max: 2200,
+            max: G ? Math.min(8000, 2200 + blocks.length * 280) : 2200,
             images: frames.map((f) => f.jpeg),
             system: SYS,
             user: body,
           })
-        : await ask({ json: true, max: 2200, system: SYS, user: body });
+        : await ask({
+            json: true,
+            max: G ? Math.min(8000, 2200 + blocks.length * 280) : 2200, // room for the beats of every line
+            system: SYS,
+            user: body,
+          });
     return {
       scenes: Array.isArray(j.scenes) ? j.scenes : [],
       theme: j.theme,
@@ -919,6 +930,110 @@ Return {"scenes":[{"motif":"...","emphasis":["..."],"clip":"","start":0,"why":".
       switches: Array.isArray(j.switches) ? j.switches.map(String) : [],
       styleNote: String(j.styleNote || "").slice(0, 400),
     };
+  }
+
+  /** The motion designer: Claude groups the lines into sets (one idea each), then draws every set as layers the app
+   * animates on the spoken words. `theme` = { name, bg, fg, ac, ac2 }, `kit` = ReelVideo.DESIGN. Returns { sets }. */
+  async function design({ title, blocks, theme, kit, onStatus }) {
+    const lines = blocks.map((b, i) => ({ i, type: b.type, text: String(b.text || "").trim() })).filter((b) => b.text);
+    if (!lines.length) return { sets: [] };
+    const say = (m) => onStatus && onStatus(m);
+    const script = lines.map((b) => `${b.i}. [${b.type}] ${b.text}`).join("\n");
+    const pal = `background ${theme.bg}, text ${theme.fg}, accent ${theme.ac}, second accent ${theme.ac2} (the "${theme.name}" template)`;
+    say("Claude is planning the scenes…");
+    const board = await ask({
+      json: true,
+      max: 2500,
+      system: DSYS,
+      user: `Plan the motion graphics for a short vertical video titled "${title}". The voice reads these lines in order:
+${script}
+
+Group consecutive lines into SETS. A set is one idea shown as one designed scene that builds up while its lines are spoken (usually one line, at most three short lines that belong together). The call to action is its own set.
+For each set give:
+- "lines": the line numbers it covers, in order (every line in exactly one set)
+- "bg": "dark" or "light". Change it when a new idea starts, like a chapter change.
+- "label": a 2 to 5 word chapter heading in plain words (it is shown small at the bottom), or "" for the call to action
+- "numeral": a short number to show huge and faint in the background: the step number, or a number the lines say; "" if none fits
+- "idea": two or three sentences describing the picture: which concrete objects appear (documents, cards, phones, money, calendars, planes, buildings, simple people, charts...), what each stands for, and how they change on which words (something lands, counts up, is stamped, moves, gets crossed out). Show what the words MEAN, as a visual metaphor a viewer gets instantly. Reuse an object across sets when the story continues.
+The colours are ${pal}.
+Return {"sets":[{"lines":[0],"bg":"dark","label":"...","numeral":"...","idea":"..."}]}`,
+    });
+    const used = new Set();
+    const plan = (Array.isArray(board.sets) ? board.sets : [])
+      .map((s) => ({
+        lines: (Array.isArray(s.lines) ? s.lines : []).map(Number).filter((n) => lines.some((l) => l.i === n) && !used.has(n) && used.add(n)),
+        bg: s.bg === "light" ? "light" : "dark",
+        label: String(s.label || "").slice(0, 48),
+        numeral: String(s.numeral || "").slice(0, 4),
+        idea: String(s.idea || "").slice(0, 900),
+      }))
+      .filter((s) => s.lines.length)
+      .slice(0, 16);
+    lines.forEach((l) => {
+      if (!used.has(l.i)) plan.push({ lines: [l.i], bg: "dark", label: "", numeral: "", idea: "" });
+    });
+    plan.sort((a, b) => a.lines[0] - b.lines[0]);
+    const [SW, SH] = kit.stage;
+    const drawSet = async (set, k) => {
+      const own = lines.filter((l) => set.lines.includes(l.i));
+      const j = await ask({
+        json: true,
+        max: 7000,
+        system: DSYS,
+        user: `You are the motion designer for one scene of a short vertical video titled "${title}".
+Whole script, for context:
+${script}
+
+THIS SCENE covers line${own.length > 1 ? "s" : ""} ${own.map((l) => l.i).join(", ")}:
+${own.map((l) => `"${l.text}"`).join("\n")}
+Plan for it: ${set.idea || "show what the words mean"}
+Background: ${set.bg}. Colours: ${pal}. On a ${set.bg} background use colours that stand out against it.
+
+Design the scene as LAYERS on a stage ${SW} wide and ${SH} tall (x right, y down; the captions are shown above the stage, so never repeat the sentence as text). Every layer comes in exactly as one word of these lines is spoken, so the picture builds up with the voice: something new should happen about every second.
+Layer fields: "id"; "type"; "x","y" = the CENTRE of the layer on the stage; "w","h" = its size; "rot" = tilt in degrees (small tilts like -8 to 8 look lively); "z" = stacking order; "in": {"at": a word from these lines copied exactly (add "#2" for its second time), "fx": one of ${kit.enters.join(", ")}, "dur": seconds, 0.3 to 0.8}; "idle": how it keeps moving once in, one of ${kit.idles.join(", ")}; optional "out": {"at": word, "fx": one of ${kit.exits.join(", ")}} to make room later.
+Types:
+- "svg": an illustration you draw, in "svg": a complete <svg viewBox='0 0 w h'>…</svg> with the same w and h as the layer. Use single quotes for every attribute so it fits in the JSON string.
+- "counter": a number that rolls up like an odometer, in a chunky 3D box: "from", "to", "prefix" (like "₹" or "$"), "suffix" (a short unit like "days"), "label" (2 to 4 words under it), "size" (font size, 110 to 190), optional "count": {"at": word, "dur": seconds}. Use one for EVERY number the lines say.
+- "text": a short bold word or two (not the caption): "text", "size" (40 to 90), "box" (a colour behind it, "ac" or a hex such as "#ef4444" for a warning), "color". Good for stamps like "REFUSED" with in.fx "stamp".
+- "arrow": a curved arrow that draws itself: "from":[x,y], "to":[x,y], "bend" (-0.5 to 0.5), "width".
+- "bar": a progress bar that fills: "value" 0 to 1, "label", with "w" and "h" (h about 30).
+"acts" (optional): later moments on later words: {"at": word, "do": one of ${kit.acts.join(", ")}, "id": layer id}. move takes "to":[x,y]; scale takes "to"; count takes "to" (a counter's next number); focus moves the camera onto a layer ("scale" 1.1 to 1.3) and unfocus goes back; dim fades a layer back when the story moves on; hide takes it away ("fx" like out); burst sprays small squares from a layer.
+
+HOW THE DRAWINGS MUST LOOK (they are what makes the video good):
+- Chunky, glossy, slightly 3D flat illustration, like premium app icons and stickers: big simple shapes, rounded corners, linear gradients from light at the top to darker at the bottom, a darker copy of the main shape 8 to 14 units lower behind it for thickness, one soft white highlight. No thin outlines, no tiny details, no photo realism.
+- Use the template colours plus white and at most two helper colours (green for right, red for wrong, gold for money). Short labels inside an svg are fine (bold, 18 to 34 units, font-family 'Inter, Arial, sans-serif'), but keep words few.
+- No <image>, <use>, <foreignObject>, <script>, links, external fonts or CSS. Gradients and filters are fine; give their ids a prefix unique to this layer.
+- Usually 3 to 6 layers. The main object is big (about 260 to 420 wide). Keep every layer inside x 30 to ${SW - 30} and y 30 to ${SH - 30} and lay them out so they do not cover each other, unless one is stamped on another on purpose.
+- Never invent facts: no prices, dates, names or figures that the script does not say.
+Return {"layers":[...],"acts":[...]}`,
+      });
+      say(`Claude drew scene ${k + 1} of ${plan.length}`);
+      return Object.assign({}, set, {
+        layers: Array.isArray(j.layers) ? j.layers.slice(0, 14) : [],
+        acts: Array.isArray(j.acts) ? j.acts.slice(0, 30) : [],
+      });
+    };
+    say(`Claude is drawing ${plan.length} scenes…`);
+    const out = new Array(plan.length);
+    let next = 0,
+      failed = 0;
+    /* three scenes at a time; a scene that fails keeps the ready-made graphics */
+    await Promise.all(
+      [0, 1, 2].map(async () => {
+        while (next < plan.length) {
+          const k = next++;
+          try {
+            out[k] = await drawSet(plan[k], k);
+          } catch (e) {
+            failed++;
+            if (e && e.nokey) throw e;
+          }
+        }
+      }),
+    );
+    const sets = out.filter((s) => s && s.layers.length).map(({ idea, ...s }) => s);
+    if (!sets.length) throw new AIError("Claude could not design the scenes. Try again.");
+    return { sets, failed };
   }
 
   /** Write a new script that follows the structure of a reel that performed well. */
@@ -1195,6 +1310,7 @@ Return {"title":"...","summary":"one sentence","facts":[{"text":"...","origin":"
     fromKnowledge,
     autoScripts,
     direct,
+    design,
     analyseClip,
     pickClips,
     fromReference,

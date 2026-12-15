@@ -277,7 +277,7 @@
     layout: ["center", "top", "bottom"],
     mark: ["pill", "underline", "circle", "strike", "stamp", "tag"],
     annot: ["none", "reticle", "radar", "marks"],
-    graphic: ["none", "auto", "scene"],
+    graphic: ["none", "auto", "scene", "designed"],
     mood: ["auto", "tech", "lofi", "chip", "synth", "funk", "cine"],
     orbit: ORBITS,
     look: LOOKS,
@@ -522,7 +522,7 @@
       transition: "morph",
       particles: "none",
       mark: "underline",
-      graphic: "scene",
+      graphic: "designed", // Claude draws each idea; lines it did not draw use the scene graphics
       sfx: true,
       gfxsfx: 0,
       alternate: false,
@@ -714,7 +714,762 @@
     return end;
   }
 
+  /* ---------- designed scenes: Claude draws a set for each idea, the app animates it on the spoken words ----------
+   * sc.design = { sets: [ { lines: [block indices], bg: "light"|"dark", label, numeral, layers: [...], acts: [...] } ] }
+   * Layers sit on a 720 x 760 stage under the captions. A layer is an SVG drawing Claude made for this idea, or a
+   * counter, text, arrow or bar the app draws itself. Each layer comes in on the word it belongs to, keeps moving
+   * gently while it is on screen, and acts (counts, pulses, shakes, moves, bursts...) on later words. A set stays on
+   * screen for all its lines, so the picture builds up with the speech instead of cutting to a new template. */
+  const STAGE_Y = 400,
+    STAGE_H = 760,
+    DESIGN_IN = ["pop", "drop", "slide-left", "slide-right", "rise", "zoom", "flip", "spin", "stamp", "wipe", "draw", "fade"],
+    DESIGN_OUT = ["fade", "shrink", "up", "down", "left", "right"],
+    DESIGN_IDLE = ["none", "float", "bob", "sway", "pulse", "spin"],
+    DESIGN_ACTS = ["pulse", "shake", "jump", "spin", "move", "scale", "dim", "undim", "highlight", "count", "burst", "focus", "unfocus", "hide"],
+    DESIGN_IMG = new Map(); // the SVG drawings, rasterised once: key -> { canvas, pad, scale } (or { failed })
+  const dnum = (v, d, a = -1e4, b = 1e4) => (typeof v === "number" && isFinite(v) ? clamp(v, a, b) : d);
+  const HEX = /^#[0-9a-f]{6}$/i;
+  /** Only a plain drawing gets through: no scripts, event handlers, foreign HTML or outside links. */
+  function cleanSvg(svg) {
+    let s = String(svg || "").slice(0, 60000);
+    if (!/^\s*<svg[\s>]/i.test(s) || !/<\/svg>\s*$/i.test(s)) return "";
+    s = s
+      .replace(/<script[\s\S]*?<\/script>/gi, "")
+      .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "")
+      .replace(/<(script|foreignObject|iframe|image|use|a|animate\w*|set)\b[^>]*\/?>/gi, "")
+      .replace(/<\/(a|use|image)>/gi, "")
+      .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/\s(xlink:)?href\s*=\s*("(?!#)[^"]*"|'(?!#)[^']*')/gi, "")
+      .replace(/url\(\s*['"]?(?!#)[^)]*\)/gi, "none")
+      .replace(/@import[^;]*;?/gi, "");
+    if (!/xmlns=/.test(s)) s = s.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    return s;
+  }
+  /** Where a word is said, in seconds from the start of the video. "word#2" is its second time in the set. */
+  function wordTime(set, at) {
+    if (typeof at === "number" && isFinite(at)) return set.t0 + Math.max(0, at);
+    const m = String(at || "").match(/^(.*?)(?:#(\d+))?$/),
+      k = wordKey(m[1] || ""),
+      nth = Math.max(1, +(m[2] || 1));
+    if (!k) return null;
+    let seen = 0;
+    for (const w of set.words) if (w.k === k || (k.length > 3 && w.k.startsWith(k))) if (++seen === nth) return w.t;
+    return null;
+  }
+  /** Tie Claude's design to the timed scenes: every set learns when each of its words is said. */
+  function attachDesign(scenes, design, theme) {
+    const sets = design && Array.isArray(design.sets) ? design.sets : [];
+    const byLine = new Map();
+    sets.slice(0, 20).forEach((raw, si) => {
+      if (!raw || typeof raw !== "object" || !Array.isArray(raw.lines)) return;
+      const lines = raw.lines.map(Number).filter((n) => Number.isInteger(n));
+      const own = scenes.filter((s) => lines.includes(s.bi) && !byLine.has(s.bi) && s.type !== "outro");
+      if (!own.length) return;
+      const set = {
+        n: si,
+        bg: raw.bg === "light" || raw.bg === "dark" ? raw.bg : null,
+        label: String(raw.label || "").slice(0, 48).toUpperCase(),
+        numeral: String(raw.numeral || "").slice(0, 4),
+        t0: own[0].start,
+        t1: own[own.length - 1].start + own[own.length - 1].dur,
+        words: [],
+      };
+      own.forEach((s) => {
+        byLine.set(s.bi, set);
+        s.ws.forEach((w, i) => set.words.push({ k: wordKey(w), t: s.start + s.at[i] }));
+        s.set = set;
+      });
+      let order = 0;
+      const at = (a, lead) => {
+        const t = a == null || a === "start" ? null : wordTime(set, a);
+        return t == null ? set.t0 + 0.12 + 0.14 * order++ : Math.max(set.t0, t - lead);
+      };
+      set.layers = (Array.isArray(raw.layers) ? raw.layers : []).slice(0, 14).map((L, li) => {
+        if (!L || typeof L !== "object") return null;
+        const type = ["svg", "text", "counter", "arrow", "bar"].includes(L.type) ? L.type : L.svg ? "svg" : null;
+        if (!type) return null;
+        const inn = L.in || {},
+          out = L.out || null,
+          l = {
+            id: String(L.id || "l" + li),
+            type,
+            x: dnum(L.x, 360, -200, 920),
+            y: dnum(L.y, 380, -200, STAGE_H + 200),
+            w: dnum(L.w, 300, 10, 900),
+            h: dnum(L.h, 300, 10, 1000),
+            rot: dnum(L.rot, 0, -180, 180) * (Math.PI / 180),
+            z: dnum(L.z, li, -10, 50),
+            idle: DESIGN_IDLE.includes(L.idle) ? L.idle : "float",
+            enter: DESIGN_IN.includes(inn.fx) ? inn.fx : type === "arrow" ? "draw" : type === "bar" ? "wipe" : "pop",
+            edur: dnum(inn.dur, 0.5, 0.15, 1.5),
+            tIn: at(inn.at, 0.12),
+            tOut: out && out.at != null ? wordTime(set, out.at) : null,
+            exit: out && DESIGN_OUT.includes(out.fx) ? out.fx : "fade",
+            color: L.color,
+            shadow: L.shadow !== false,
+            acts: [],
+            li,
+          };
+        if (type === "svg") {
+          l.svg = cleanSvg(L.svg);
+          if (!l.svg) return null;
+          l.key = hashStr(l.svg) + ":" + Math.round(l.w) + "x" + Math.round(l.h) + (l.shadow ? "s" : "");
+        } else if (type === "text") {
+          l.text = String(L.text || "").slice(0, 40);
+          l.size = dnum(L.size, 64, 14, 220);
+          l.weight = String(L.weight || "900").replace(/[^0-9a-z]/gi, "") || "900";
+          l.box = L.box === true ? "ac" : typeof L.box === "string" ? L.box : null;
+          l.align = ["left", "right"].includes(L.align) ? L.align : "center";
+        } else if (type === "counter") {
+          l.from = dnum(L.from, 0, -1e9, 1e9);
+          l.to = dnum(L.to, l.from, -1e9, 1e9);
+          l.prefix = String(L.prefix || "").slice(0, 6);
+          l.suffix = String(L.suffix || "").slice(0, 12);
+          l.label = String(L.label || "").slice(0, 30);
+          l.size = dnum(L.size, 150, 30, 360);
+          l.box = L.box === false ? null : typeof L.box === "string" ? L.box : "ac";
+          const c = L.count || {};
+          l.cAt = c.at != null ? wordTime(set, c.at) : null;
+          if (l.cAt == null) l.cAt = l.tIn + 0.25;
+          l.cDur = dnum(c.dur, 1, 0.2, 4);
+          l.steps = [];
+        } else if (type === "arrow") {
+          const f = Array.isArray(L.from) ? L.from : [200, 300],
+            t2 = Array.isArray(L.to) ? L.to : [500, 300];
+          l.from = [dnum(f[0], 200), dnum(f[1], 300)];
+          l.to = [dnum(t2[0], 500), dnum(t2[1], 300)];
+          l.bend = dnum(L.bend, 0.25, -1, 1);
+          l.lw = dnum(L.width, 12, 2, 40);
+          l.idle = "none";
+        } else if (type === "bar") {
+          l.value = dnum(L.value, 1, 0, 1);
+          l.label = String(L.label || "").slice(0, 30);
+          l.idle = "none";
+        }
+        return l;
+      }).filter(Boolean);
+      const byId = new Map(set.layers.map((l) => [l.id, l]));
+      set.acts = [];
+      (Array.isArray(raw.acts) ? raw.acts : []).slice(0, 30).forEach((a) => {
+        if (!a || !DESIGN_ACTS.includes(a.do)) return;
+        const t = wordTime(set, a.at);
+        if (t == null) return;
+        const l = byId.get(String(a.id || ""));
+        if (!l && !["focus", "unfocus", "burst"].includes(a.do)) return;
+        const act = {
+          t: t - 0.05,
+          do: a.do,
+          to: a.to,
+          k: a.do === "focus" ? dnum(a.scale, 1.25, 1, 2) : dnum(a.scale, 1.15, 0.5, 3),
+        };
+        if (a.do === "count" && l && l.type === "counter") l.steps.push({ t: act.t, to: dnum(a.to, l.to, -1e9, 1e9), dur: dnum(a.dur, 0.7, 0.15, 3) });
+        else if (a.do === "hide" && l) {
+          l.tOut = act.t;
+          if (DESIGN_OUT.includes(a.fx)) l.exit = a.fx;
+        } else if (a.do === "focus" || a.do === "unfocus") set.acts.push(Object.assign(act, { l }));
+        else if (a.do === "burst") set.acts.push(Object.assign(act, { l, at: Array.isArray(a.to) ? a.to : null }));
+        else if (l) l.acts.push(act);
+      });
+      set.layers.forEach((l) => l.acts.sort((a, b) => a.t - b.t));
+      set.layers.sort((a, b) => a.z - b.z || a.li - b.li);
+    });
+    return byLine.size;
+  }
+  /** Turn each SVG drawing into a picture once (with its soft shadow baked in), so drawing a frame stays cheap. */
+  function loadSvg(svg) {
+    if (window.ReelVideo && window.ReelVideo.loadSvg) return window.ReelVideo.loadSvg(svg); // test harness hook
+    return new Promise((ok, bad) => {
+      const img = new Image(),
+        url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+      img.onload = () => {
+        ok(img);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        bad(new Error("bad drawing"));
+      };
+      img.src = url;
+    });
+  }
+  async function prepareDesign(p) {
+    const jobs = [];
+    const seen = new Set();
+    p.scenes.forEach((s) => {
+      if (!s.set || seen.has(s.set)) return;
+      seen.add(s.set);
+      s.set.layers.forEach((l) => {
+        if (l.type !== "svg" || DESIGN_IMG.has(l.key)) return;
+        const rec = { busy: true };
+        DESIGN_IMG.set(l.key, rec);
+        const k = 1.5, // a little sharper than the video, so a zoom stays crisp
+          pad = l.shadow ? 60 : 4,
+          w = Math.round(l.w * k),
+          h = Math.round(l.h * k),
+          svg = l.svg.replace(/<svg\b([^>]*)>/i, (m, a) => {
+            a = a.replace(/\s(width|height)\s*=\s*("[^"]*"|'[^']*')/gi, "");
+            if (!/viewBox/i.test(a)) a += ` viewBox="0 0 ${l.w} ${l.h}"`;
+            return `<svg${a} width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet">`;
+          });
+        jobs.push(
+          loadSvg(svg)
+            .then((img) => {
+              const c = document.createElement("canvas");
+              c.width = w + pad * 2;
+              c.height = h + pad * 2;
+              const x = c.getContext("2d");
+              if (l.shadow) {
+                x.shadowColor = "rgba(15,20,40,0.28)";
+                x.shadowBlur = 36;
+                x.shadowOffsetY = 22;
+              }
+              x.drawImage(img, pad, pad, w, h);
+              Object.assign(rec, { canvas: c, pad: pad / k, scale: k, busy: false });
+            })
+            .catch(() => Object.assign(rec, { failed: true, busy: false })),
+        );
+      });
+    });
+    await Promise.all(jobs);
+    return jobs.length;
+  }
+  /* how far an entrance has got (0 to 1, may overshoot) and how it moves the layer */
+  function enterPose(l, k) {
+    const e = clamp(k),
+      o = { dx: 0, dy: 0, s: 1, sx: 1, r: 0, a: 1, clip: null };
+    const back = easeOutBack(e),
+      cub = easeOutCubic(e);
+    switch (l.enter) {
+      case "pop":
+        o.s = 0.2 + 0.8 * back;
+        o.a = clamp(e * 4);
+        break;
+      case "drop":
+        o.dy = -(1 - easeOutBounce(e)) * 520;
+        o.a = clamp(e * 5);
+        break;
+      case "slide-left":
+        o.dx = (1 - back) * 720;
+        break;
+      case "slide-right":
+        o.dx = -(1 - back) * 720;
+        break;
+      case "rise":
+        o.dy = (1 - back) * 260;
+        o.a = clamp(e * 3);
+        break;
+      case "zoom":
+        o.s = 2.4 - 1.4 * cub;
+        o.a = clamp(e * 2.5);
+        break;
+      case "flip":
+        o.sx = Math.max(0.02, Math.abs(Math.cos((1 - back) * Math.PI * 0.5)));
+        o.a = clamp(e * 4);
+        break;
+      case "spin":
+        o.r = -(1 - cub) * Math.PI;
+        o.s = 0.3 + 0.7 * back;
+        o.a = clamp(e * 4);
+        break;
+      case "stamp":
+        o.s = 1 + 1.3 * Math.pow(1 - clamp(e * 1.6), 2);
+        o.a = clamp(e * 6);
+        o.r = (1 - clamp(e * 1.6)) * 0.25;
+        break;
+      case "wipe":
+      case "draw":
+        o.clip = cub;
+        break;
+      default:
+        o.a = cub;
+    }
+    return o;
+  }
+  function exitPose(l, k) {
+    const e = easeOutCubic(clamp(k)),
+      o = { dx: 0, dy: 0, s: 1, a: 1 - e };
+    if (l.exit === "shrink") o.s = 1 - e * 0.9;
+    else if (l.exit === "up") o.dy = -e * 300;
+    else if (l.exit === "down") o.dy = e * 300;
+    else if (l.exit === "left") o.dx = -e * 720;
+    else if (l.exit === "right") o.dx = e * 720;
+    return o;
+  }
+  const dcol = (c, th, d) =>
+    c === "ac" ? th.ac : c === "ac2" ? th.ac2 : c === "fg" ? th.fg : c === "bg" ? th.bg : HEX.test(c || "") ? c : d;
+  /** The counter rolls its digits like an odometer as the number changes. */
+  function drawCounter(ctx, l, t, th) {
+    let v = l.from;
+    const steps = [{ t: l.cAt, to: l.to, dur: l.cDur }].concat(l.steps).sort((a, b) => a.t - b.t);
+    for (const st of steps) {
+      if (t < st.t) break;
+      const k = clamp((t - st.t) / st.dur);
+      v = v + (st.to - v) * (k >= 1 ? 1 : 1 - Math.pow(1 - k, 2.2));
+      if (k < 1) break;
+    }
+    const neg = v < 0,
+      av = Math.abs(v),
+      top = Math.max(Math.abs(l.from), Math.abs(l.to), ...l.steps.map((s) => Math.abs(s.to)), 1),
+      places = Math.floor(Math.log10(top)) + 1,
+      size = l.size,
+      font = `900 ${size}px ${FONT}`;
+    ctx.font = font;
+    const cw = ctx.measureText("8").width * 1.02,
+      pre = (neg ? "-" : "") + l.prefix,
+      pw = pre ? ctx.measureText(pre).width : 0;
+    ctx.font = `900 ${size * 0.42}px ${FONT}`;
+    const sw = l.suffix ? ctx.measureText(l.suffix).width + size * 0.08 : 0;
+    const lineH = size * 1.05,
+      digitsW = cw * places,
+      totalW = pw + digitsW + sw,
+      fg = dcol(l.color, th, l.box ? "#ffffff" : th.fg);
+    ctx.font = `800 ${size * 0.2}px ${FONT}`;
+    const lw = l.label ? ctx.measureText(l.label.toUpperCase()).width : 0,
+      bw = Math.max(totalW, lw) + size * 0.6;
+    keepOn(ctx, l, bw);
+    if (l.box) {
+      const bh = lineH + size * 0.35 + (l.label ? size * 0.32 : 0),
+        c = dcol(l.box, th, th.ac);
+      const g = ctx.createLinearGradient(0, -bh / 2, 0, bh / 2);
+      g.addColorStop(0, shade(c, 0.18));
+      g.addColorStop(1, shade(c, -0.18));
+      ctx.fillStyle = shade(c, -0.38); // the thick lower edge that makes it look solid
+      rr(ctx, -bw / 2, -bh / 2 + size * 0.1, bw, bh, size * 0.28);
+      ctx.fill();
+      ctx.fillStyle = g;
+      rr(ctx, -bw / 2, -bh / 2, bw, bh, size * 0.28);
+      ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,0.22)";
+      rr(ctx, -bw / 2 + size * 0.12, -bh / 2 + size * 0.08, bw - size * 0.24, bh * 0.28, size * 0.2);
+      ctx.fill();
+    }
+    const y0 = l.label ? -size * 0.14 : 0;
+    let x = -totalW / 2;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.fillStyle = fg;
+    ctx.font = font;
+    if (pre) {
+      ctx.fillText(pre, x, y0);
+      x += pw;
+    }
+    const whole = Math.floor(av + 1e-6),
+      f = av - whole;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x - 4, y0 - lineH * 0.52, digitsW + 8, lineH * 1.04);
+    ctx.clip();
+    for (let i = 0; i < places; i++) {
+      const p = places - 1 - i,
+        base = Math.pow(10, p),
+        d = Math.floor(whole / base) % 10,
+        nx = (d + 1) % 10,
+        roll = p === 0 ? f : whole % base === base - 1 ? f : 0,
+        lead = whole < base && p > 0,
+        cx = x + i * cw + cw / 2;
+      ctx.textAlign = "center";
+      if (!lead) ctx.fillText(String(d), cx, y0 - roll * lineH);
+      if (roll > 0 && !(lead && nx === 0)) ctx.fillText(String(nx), cx, y0 + (1 - roll) * lineH);
+    }
+    ctx.restore();
+    if (l.suffix) {
+      ctx.textAlign = "left";
+      ctx.font = `900 ${size * 0.42}px ${FONT}`;
+      ctx.fillText(l.suffix, x + digitsW + size * 0.08, y0 + size * 0.2);
+    }
+    if (l.label) {
+      ctx.textAlign = "center";
+      ctx.font = `800 ${size * 0.2}px ${FONT}`;
+      ctx.globalAlpha *= 0.85;
+      ctx.fillText(l.label.toUpperCase(), 0, y0 + lineH * 0.62);
+    }
+  }
+  /** nudge a layer sideways so its full width stays on screen (Claude places it by its centre) */
+  function keepOn(ctx, l, bw) {
+    const half = bw / 2,
+      x0 = l.x - half,
+      x1 = l.x + half;
+    if (bw > W - 40) return;
+    if (x0 < 20) ctx.translate(20 - x0, 0);
+    else if (x1 > W - 20) ctx.translate(W - 20 - x1, 0);
+  }
+  /** lighten (k > 0) or darken (k < 0) a colour */
+  function shade(hex, k) {
+    const c = rgb(hex).map((v) => Math.round(k > 0 ? v + (255 - v) * k : v * (1 + k)));
+    return `rgb(${c[0]},${c[1]},${c[2]})`;
+  }
+  /** pixel squares that fly out from a point (the moment something lands) */
+  function drawBurst(ctx, x, y, k, th, seed) {
+    if (k <= 0 || k >= 1) return;
+    const e = easeOutCubic(k);
+    for (let i = 0; i < 14; i++) {
+      const a = rnd(seed + i) * Math.PI * 2,
+        d = 60 + 170 * rnd(seed + i * 3) * e,
+        sz = 10 + 12 * rnd(seed + i * 7);
+      ctx.globalAlpha = (1 - k) * 0.95;
+      ctx.fillStyle = i % 3 === 0 ? th.ac2 : th.ac;
+      ctx.fillRect(x + Math.cos(a) * d - sz / 2, y + Math.sin(a) * d - sz / 2, sz * (1 - k * 0.5), sz * (1 - k * 0.5));
+    }
+    ctx.globalAlpha = 1;
+  }
+  /** Draw the set that belongs to this moment: its big background numeral, its label and every layer that has come in. */
+  function drawDesigned(ctx, p, s, t, th) {
+    const set = s.set,
+      T = t - set.t0,
+      ink = th.fg;
+    ctx.save();
+    /* camera: a slow push across the whole set, and a move in on a layer when Claude asked for focus */
+    let cz = 1 + 0.045 * clamp(T / Math.max(1, set.t1 - set.t0)),
+      cx = 360,
+      cy = STAGE_H / 2;
+    for (const a of set.acts) {
+      if (a.do !== "focus" && a.do !== "unfocus") continue;
+      const k = easeOutCubic(clamp((t - a.t) / 0.6));
+      if (k <= 0) break;
+      const tx = a.do === "focus" && a.l ? a.l.x : 360,
+        ty = a.do === "focus" && a.l ? a.l.y : STAGE_H / 2,
+        tz = a.do === "focus" ? a.k : 1;
+      cx += (tx - cx) * k * 0.6;
+      cy += (ty - cy) * k * 0.6;
+      cz += (tz + 0.045 - cz) * k;
+    }
+    ctx.translate(0, STAGE_Y);
+    /* the giant faint numeral behind everything */
+    if (set.numeral) {
+      const k = easeOutCubic(clamp(T / 0.7));
+      ctx.save();
+      ctx.globalAlpha = 0.07 * k;
+      ctx.fillStyle = ink;
+      ctx.font = `900 ${set.numeral.length > 2 ? 360 : 560}px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.translate(380 + Math.sin(t * 0.3) * 10, STAGE_H * 0.46);
+      ctx.scale(1.15 - 0.15 * k, 1.15 - 0.15 * k);
+      ctx.fillText(set.numeral, 0, 0);
+      ctx.restore();
+    }
+    ctx.translate(360, STAGE_H / 2);
+    ctx.scale(cz, cz);
+    ctx.translate(-cx, -cy);
+    set.layers.forEach((l, i) => {
+      if (t < l.tIn) return;
+      const ko = l.tOut != null && t >= l.tOut ? (t - l.tOut) / 0.35 : 0;
+      if (ko >= 1) return;
+      const ki = (t - l.tIn) / l.edur,
+        e = enterPose(l, ki),
+        x = exitPose(l, ko),
+        ph = i * 1.7 + set.n;
+      let dx = e.dx + x.dx,
+        dy = e.dy + x.dy,
+        sc = e.s * x.s,
+        r = l.rot + e.r,
+        a = e.a * x.a;
+      /* gentle motion while it stays on screen, so nothing ever freezes */
+      const live = clamp(ki - 1);
+      if (l.idle === "float") dy += Math.sin(t * 1.6 + ph) * 7 * live;
+      else if (l.idle === "bob") dy += Math.sin(t * 2.6 + ph) * 14 * live;
+      else if (l.idle === "sway") r += Math.sin(t * 1.3 + ph) * 0.05 * live;
+      else if (l.idle === "pulse") sc *= 1 + Math.sin(t * 3 + ph) * 0.025 * live;
+      else if (l.idle === "spin") r += (t - l.tIn) * 0.6;
+      /* what it does on later words */
+      let mx = 0,
+        my = 0,
+        glow = 0,
+        dimv = 1;
+      for (const ac of l.acts) {
+        const d = t - ac.t;
+        if (d < 0) break;
+        if (ac.do === "pulse") sc *= 1 + 0.18 * Math.sin(Math.min(1, d / 0.35) * Math.PI);
+        else if (ac.do === "shake") dx += d < 0.45 ? Math.sin(d * 70) * 16 * (1 - d / 0.45) : 0;
+        else if (ac.do === "jump") dy -= d < 0.5 ? Math.sin((d / 0.5) * Math.PI) * 70 : 0;
+        else if (ac.do === "spin") r += easeOutCubic(clamp(d / 0.6)) * Math.PI * 2;
+        else if (ac.do === "move" && Array.isArray(ac.to)) {
+          const k = easeOutBack(clamp(d / 0.55));
+          mx += (dnum(ac.to[0], l.x) - l.x - mx) * k; // from wherever an earlier move left it
+          my += (dnum(ac.to[1], l.y) - l.y - my) * k;
+        } else if (ac.do === "scale") sc *= 1 + (dnum(ac.to, 1.3, 0.2, 3) - 1) * easeOutBack(clamp(d / 0.45));
+        else if (ac.do === "dim") dimv += (0.35 - dimv) * clamp(d / 0.3);
+        else if (ac.do === "undim") dimv += (1 - dimv) * clamp(d / 0.3);
+        else if (ac.do === "highlight") glow = Math.max(glow, clamp(d / 0.25) * (d < 1.4 ? 1 : Math.max(0, 1 - (d - 1.4) / 0.4)));
+      }
+      a *= dimv;
+      if (a <= 0.003) return;
+      ctx.save();
+      ctx.globalAlpha = clamp(a);
+      ctx.translate(l.x + dx + mx, l.y + dy + my);
+      ctx.rotate(r);
+      ctx.scale(sc * e.sx, sc);
+      if (glow > 0) {
+        ctx.save();
+        ctx.globalAlpha = clamp(a) * glow;
+        ctx.strokeStyle = th.ac;
+        ctx.lineWidth = 8;
+        rr(ctx, -l.w / 2 - 18, -l.h / 2 - 18, l.w + 36, l.h + 36, 30);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (e.clip != null && e.clip < 1 && l.type !== "arrow" && l.type !== "bar") {
+        ctx.beginPath();
+        ctx.rect(-l.w / 2 - 70, -l.h / 2 - 70, (l.w + 140) * e.clip, l.h + 140);
+        ctx.clip();
+      }
+      if (l.type === "svg") {
+        const img = DESIGN_IMG.get(l.key);
+        if (img && img.canvas) ctx.drawImage(img.canvas, -l.w / 2 - img.pad, -l.h / 2 - img.pad, l.w + img.pad * 2, l.h + img.pad * 2);
+      } else if (l.type === "text") {
+        ctx.font = `${l.weight} ${l.size}px ${FONT}`;
+        ctx.textBaseline = "middle";
+        ctx.textAlign = l.align;
+        if (l.align === "center") keepOn(ctx, l, ctx.measureText(l.text).width + l.size * 0.8);
+        if (l.box) {
+          const tw = ctx.measureText(l.text).width,
+            bx = l.align === "left" ? -l.size * 0.35 : l.align === "right" ? -tw - l.size * 0.35 : -tw / 2 - l.size * 0.35;
+          ctx.fillStyle = dcol(l.box, th, th.ac);
+          rr(ctx, bx, -l.size * 0.66, tw + l.size * 0.7, l.size * 1.32, l.size * 0.22);
+          ctx.fill();
+        }
+        ctx.fillStyle = dcol(l.color, th, l.box ? "#ffffff" : ink);
+        ctx.fillText(l.text, 0, l.size * 0.04);
+      } else if (l.type === "counter") drawCounter(ctx, l, t, th);
+      else if (l.type === "bar") {
+        const k = e.clip == null ? 1 : e.clip,
+          c = dcol(l.color, th, th.ac);
+        ctx.fillStyle = rgba(ink, 0.1);
+        rr(ctx, -l.w / 2, -l.h / 2, l.w, l.h, l.h / 2);
+        ctx.fill();
+        ctx.fillStyle = c;
+        rr(ctx, -l.w / 2, -l.h / 2, Math.max(l.h, l.w * l.value * k), l.h, l.h / 2);
+        ctx.fill();
+        if (l.label) {
+          ctx.fillStyle = ink;
+          ctx.font = `800 ${Math.max(18, l.h * 0.55)}px ${FONT}`;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "bottom";
+          ctx.fillText(l.label.toUpperCase(), -l.w / 2, -l.h / 2 - 10);
+        }
+      }
+      ctx.restore();
+      if (l.type === "arrow" && t >= l.tIn) {
+        const k = easeOutCubic(clamp(ki)),
+          [x0, y0] = l.from,
+          [x1, y1] = l.to,
+          mxp = (x0 + x1) / 2 - (y1 - y0) * l.bend,
+          myp = (y0 + y1) / 2 + (x1 - x0) * l.bend,
+          q = (u) => [
+            (1 - u) * (1 - u) * x0 + 2 * (1 - u) * u * mxp + u * u * x1,
+            (1 - u) * (1 - u) * y0 + 2 * (1 - u) * u * myp + u * u * y1,
+          ];
+        ctx.save();
+        ctx.globalAlpha = clamp(x.a);
+        ctx.strokeStyle = dcol(l.color, th, th.ac);
+        ctx.lineWidth = l.lw;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        for (let u = 0; u <= k + 1e-6; u += 0.04) {
+          const [px, py] = q(Math.min(u, k));
+          if (u === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+        if (k > 0.85) {
+          const [ax, ay] = q(k),
+            [bx, by] = q(Math.max(0, k - 0.05)),
+            ang = Math.atan2(ay - by, ax - bx),
+            hl = l.lw * 2.6;
+          ctx.beginPath();
+          ctx.moveTo(ax + Math.cos(ang - 2.5) * hl, ay + Math.sin(ang - 2.5) * hl);
+          ctx.lineTo(ax, ay);
+          ctx.lineTo(ax + Math.cos(ang + 2.5) * hl, ay + Math.sin(ang + 2.5) * hl);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    });
+    /* bursts: on a layer's "stamp" entrance, and wherever Claude asked for one */
+    set.layers.forEach((l, i) => {
+      if (l.enter === "stamp") drawBurst(ctx, l.x, l.y, (t - l.tIn - l.edur * 0.55) / 0.6, th, set.n * 31 + i * 7);
+    });
+    set.acts.forEach((a, i) => {
+      if (a.do !== "burst") return;
+      const pt = a.at ? [dnum(a.at[0], 360), dnum(a.at[1], 380)] : a.l ? [a.l.x, a.l.y] : [360, 380];
+      drawBurst(ctx, pt[0], pt[1], (t - a.t) / 0.7, th, set.n * 53 + i * 11);
+    });
+    ctx.restore();
+    /* the set's label, low on the screen, like a chapter heading */
+    if (set.label && s.type !== "comment" && s.type !== "outro") {
+      const k = easeOutCubic(clamp((T - 0.15) / 0.5));
+      ctx.save();
+      ctx.globalAlpha = k;
+      ctx.translate(-(1 - k) * 40, 0);
+      ctx.fillStyle = th.ac;
+      ctx.fillRect(48, H - 150, 14, 14);
+      ctx.fillStyle = rgba(ink, 0.72);
+      ctx.font = `800 21px ${FONT}`;
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "left";
+      if ("letterSpacing" in ctx) ctx.letterSpacing = "3px";
+      ctx.fillText(set.label, 74, H - 142);
+      ctx.restore();
+    }
+  }
+  /** Sounds for a designed set: a pop or a swish as each layer lands, ticks while a counter rolls. */
+  function designCuesOf(p) {
+    const out = [],
+      seen = new Set();
+    p.scenes.forEach((s) => {
+      const set = s.set;
+      if (!set || seen.has(set)) return;
+      seen.add(set);
+      set.layers.forEach((l, i) => {
+        const v = 0.9 + 0.2 * rnd(set.n * 17 + i),
+          t = l.tIn + l.edur * (l.enter === "drop" ? 0.4 : 0.15);
+        if (["slide-left", "slide-right", "zoom", "spin"].includes(l.enter)) out.push({ t: l.tIn, kind: "whoosh", g: 0.05 });
+        else if (l.enter === "stamp") out.push({ t, kind: "hit", g: 0.26 });
+        else out.push({ t, kind: "pop", f: 320 * v, g: 0.18 });
+        if (l.type === "counter")
+          [{ t: l.cAt, dur: l.cDur }].concat(l.steps).forEach((st) => {
+            const n = Math.max(3, Math.min(10, Math.round(st.dur * 9)));
+            for (let j = 0; j < n; j++)
+              out.push({ t: st.t + (j * st.dur) / n, kind: "click", f: 520 * Math.pow(1.07, j), g: 0.1 });
+          });
+        l.acts.forEach((a) => {
+          if (a.do === "shake" || a.do === "highlight") out.push({ t: a.t, kind: "hit", g: 0.18 });
+          else if (a.do === "pulse" || a.do === "jump") out.push({ t: a.t, kind: "pop", f: 420 * v, g: 0.14 });
+        });
+      });
+    });
+    return out;
+  }
+
   /* ---------- plan: turn a script into timed scenes ---------- */
+  /* ---------- beats: a long line is cut into short pieces (about 1 to 2 seconds each), each with its own graphic,
+   * so the picture changes with what is being said, at the pace of a fast reel. Claude's pieces are used when it gave them. */
+  const BEAT_BREAK =
+    /^(and|but|so|because|then|or|until|when|if|which|while|before|after|instead|without)$/i;
+  const BEAT_GLUE =
+    /^(a|an|the|your|my|our|their|his|her|its|this|these|those|of|for|to|at|in|on|by|with|from|is|are|be|must|can|will|not|no|just|very|least|more)$/i;
+  function beatCuts(s, wps) {
+    const n = s.ws.length,
+      bp = s.beats;
+    if (bp) {
+      /* Claude's pieces, in its own words; a word or two off (punctuation, a dropped "the") is scaled to the line */
+      const counts = bp.map((b) => words(String((b && b.text) || "")).length),
+        sum = counts.reduce((a, c) => a + c, 0);
+      if (bp.length > 1 && counts.every((c) => c > 0) && Math.abs(sum - n) <= 3) {
+        const cuts = [];
+        let a = 0,
+          acc = 0;
+        counts.forEach((c, k) => {
+          acc += c;
+          const b = k === counts.length - 1 ? n : Math.round((acc * n) / sum);
+          if (b > a) {
+            cuts.push({ a, b, plan: bp[k] });
+            a = b;
+          }
+        });
+        if (cuts.length) cuts[cuts.length - 1].b = n;
+        return cuts;
+      }
+    }
+    const max = Math.max(4, Math.round(wps * 2)); // about two seconds of speech
+    if (n <= Math.round(max * 1.4)) return [{ a: 0, b: n, plan: bp && bp[0] }];
+    const parts = Math.ceil(n / max),
+      size = n / parts,
+      cuts = [];
+    let a = 0;
+    for (let k = 1; k < parts; k++) {
+      if (n - a <= Math.round(max * 1.4)) break; // what is left is short enough for one beat
+      const ideal = Math.max(a + 3, Math.round(k * size));
+      let best = -1,
+        score = -1e9;
+      for (let j = Math.max(a + 2, ideal - 3); j <= Math.min(n - 2, ideal + 3); j++) {
+        const prev = s.ws[j - 1],
+          sc =
+            (/[.,!?;:]$/.test(prev) ? 3 : 0) +
+            (BEAT_BREAK.test(s.ws[j].replace(/[^\w']/g, "")) ? 2 : 0) -
+            (/\d$/.test(prev) ? 4 : 0) - // keep "28 days" together
+            (BEAT_GLUE.test(prev.replace(/[^\w']/g, "")) ? 3 : 0) - // never end a beat on "the"
+            Math.abs(j - ideal) * 0.5;
+        if (sc > score) {
+          score = sc;
+          best = j;
+        }
+      }
+      if (best <= a || best >= n) continue;
+      cuts.push({ a, b: best });
+      a = best;
+    }
+    cuts.push({ a, b: n });
+    if (bp) cuts.forEach((c, k) => (c.plan = bp[Math.min(k, bp.length - 1)]));
+    return cuts;
+  }
+  /** What Claude asked for in one piece: its graphic, small graphics, the word it lands on, how it comes in. */
+  function applyPlan(s, pl) {
+    if (!pl || typeof pl !== "object") return;
+    const w = {};
+    if (pl.graphic && GFX_IDS.includes(pl.graphic)) w.gfx = pl.graphic;
+    if (Array.isArray(pl.small))
+      w.small = pl.small.filter((x) => GFX_IDS.includes(x)).slice(0, 2);
+    if (pl.focus) w.focus = String(pl.focus).slice(0, 40);
+    if (pl.enter && ENTERS.includes(pl.enter)) w.enter = pl.enter;
+    s.want = Object.assign({}, s.want || {}, w);
+  }
+  /** Cut every long spoken line into beats. The words keep their timing; each beat gets its own picture. */
+  function splitBeats(scenes, wps, fx) {
+    const out = [];
+    scenes.forEach((s) => {
+      const cuts =
+        s.type === "outro" || s.type === "comment" || s.clip || s.pres || s.speech || !s.ws.length
+          ? null
+          : beatCuts(s, wps);
+      if (!cuts || cuts.length < 2) {
+        if (cuts && cuts[0] && cuts[0].plan) applyPlan(s, cuts[0].plan);
+        out.push(s);
+        return;
+      }
+      const offs = cuts.map((c, k) => (k === 0 ? 0 : Math.max(0.3, s.at[c.a] - 0.08)));
+      cuts.forEach((c, k) => {
+        const from = offs[k],
+          to = k + 1 < cuts.length ? offs[k + 1] : s.dur,
+          ws = s.ws.slice(c.a, c.b);
+        const b = Object.assign({}, s, {
+          text: ws.join(" "),
+          ws,
+          start: s.start + from,
+          dur: Math.max(0.3, to - from),
+          at: s.at.slice(c.a, c.b).map((x) => Math.max(0.02, x - from)),
+          part: k,
+          parts: cuts.length,
+        });
+        ["gfx", "scene", "comp", "layout"].forEach((x) => delete b[x]);
+        if (c.plan) applyPlan(b, c.plan);
+        out.push(b);
+      });
+    });
+    out.forEach((s, i) => (s.index = i));
+    if (fx.graphic === "auto")
+      out.forEach((s) => {
+        if (!s.clip && s.type !== "outro" && s.gfx === undefined) graphicOf(s);
+      });
+    return out;
+  }
+  /** When a scene's graphic should land: just before the word it is about is said (Claude's focus word, a number,
+   * a marked word, or the key word). Scenes without such a word start as before. */
+  function landAt(s, sc) {
+    if (!s.at || !s.ws || !s.ws.length) return 0.1;
+    const key = (w) => wordKey(String(w)) || String(w).toLowerCase();
+    let idx = -1;
+    const focus = s.want && s.want.focus ? words(s.want.focus).map(key) : [];
+    if (focus.length) idx = s.ws.findIndex((w) => focus.includes(key(w)));
+    if (idx < 0) idx = s.ws.findIndex((w) => /\d/.test(w));
+    if (idx < 0 && s.emph) idx = s.ws.findIndex((w) => s.emph.has(wordKey(w)));
+    if (idx < 0 && sc && sc.key)
+      idx = s.ws.findIndex((w) => key(w) === key(sc.key));
+    if (idx < 0 || s.at[idx] == null) return 0.1;
+    return clamp(s.at[idx] - 0.15, 0.1, Math.max(0.1, Math.min(0.4, s.dur * 0.3)));
+  }
+
   function plan0(sc, o = {}) {
     const theme = themeByName(sc.style && sc.style.theme) || THEMES[0];
     const fx = Object.assign({}, DEFAULT_FX, (sc.style && sc.style.fx) || {});
@@ -735,13 +1490,16 @@
         : null;
       return {
         type: b.type,
+        bi: b.i, // which line of the script (a designed set covers some lines)
         text: b.text.trim(),
         ws,
-        dur: Math.max(1.5, ws.length / wps + 0.5),
+        dur: Math.max(1.2, ws.length / wps + 0.3),
         motif,
         clip: o.clips && o.clips[b.i] && o.clips[b.i].url ? o.clips[b.i] : null,
         pres: o.pres && o.pres[b.i] && o.pres[b.i].url ? o.pres[b.i] : null, // a presenter clip in the corner for this scene
         emph: new Set((d.emphasis || []).map((x) => wordKey(String(x)))),
+        beats: Array.isArray(d.beats) && d.beats.length ? d.beats.slice(0, 5) : null, // Claude's plan for this line
+        want: d.gfx && GFX_IDS.includes(d.gfx) ? { gfx: d.gfx } : null,
       };
     });
     if (!scenes.length) {
@@ -818,6 +1576,10 @@
         s.text.match(/comment\s+["“”']?([A-Za-z0-9]+)/i);
       s.keyword = m ? m[1].toUpperCase() : null;
     });
+    /* designed scenes: Claude's sets learn when each of their words is said (lines without a set use the scene graphics) */
+    const designed = fx.graphic === "designed" && !o.footage && sc.design ? attachDesign(scenes, sc.design, theme) : 0;
+    /* faceless videos: long lines become short beats (your own footage keeps one scene per caption line) */
+    if (!o.footage && !o.timings) scenes = splitBeats(scenes, wps, fx);
     return {
       theme,
       fx,
@@ -826,6 +1588,7 @@
       handle,
       title: sc.title,
       footage: o.footage || null,
+      designed, // how many lines have a designed set
       seed: hashStr(sc.title + "|" + sc.blocks.map((b) => b.text).join("|")),
     };
   }
@@ -834,7 +1597,7 @@
   function footModesOf(p) {
     const f = p.footage,
       n = p.scenes.length,
-      gfx = p.fx.graphic === "scene";
+      gfx = p.fx.graphic === "scene" || p.fx.graphic === "designed";
     const r = (f && f.reframe) || "full";
     let prev = "";
     return p.scenes.map((s, i) => {
@@ -859,7 +1622,7 @@
     const p = plan0(sc, o);
     if (p.footage) {
       p.footage = Object.assign({}, p.footage, {
-        gfx: p.fx.graphic === "scene",
+        gfx: p.fx.graphic === "scene" || p.fx.graphic === "designed",
       });
       footModesOf(p).forEach((m, i) => (p.scenes[i].footMode = m));
     }
@@ -3890,7 +4653,12 @@
     const pool = GFX_HERO.filter(heroOk),
       fresh = (h) => !prev || prev.hero !== h,
       freshPool = pool.filter(fresh);
+    const asked =
+      s.want && s.want.gfx && heroOk(s.want.gfx) && (!s.part || fresh(s.want.gfx))
+        ? s.want.gfx
+        : null;
     const hero =
+      asked ||
       want.find((h) => heroOk(h) && fresh(h)) ||
       freshPool[sd % Math.max(1, freshPool.length)] ||
       pool[0] ||
@@ -3913,10 +4681,15 @@
     const cand = smallPool.filter((x) => !used.includes(x)),
       rest = (cand.length >= 2 ? cand : smallPool).slice(),
       smalls = [];
+    ((s.want && s.want.small) || []).forEach((x) => {
+      if (smallPool.includes(x) && !smalls.includes(x) && smalls.length < 2)
+        smalls.push(x);
+    });
     prefer.forEach((x) => {
       if (
         rest.includes(x) &&
         smalls.length < 2 &&
+        !smalls.includes(x) &&
         !used.includes(x) &&
         rnd(sd + smalls.length + prefer.indexOf(x)) > 0.25
       )
@@ -3944,6 +4717,7 @@
     const enters = slots.map(
       (_, k) => ENTERS[(sd + k * 3 + i) % ENTERS.length],
     );
+    if (s.want && s.want.enter && enters.length) enters[0] = s.want.enter;
     return (s.comp = { hero, smalls, lay, slots, enters });
   }
   const sceneEase = (stx, d, len) =>
@@ -5404,9 +6178,12 @@
     ctx.translate(0, -exit * 24);
     if (on.includes("props") && !p.footage)
       drawProps(ctx, id, sk, th, ta, stx, sc);
+    const land = landAt(s, sc),
+      enterLen = Math.max(0.25, Math.min(0.55, s.dur * 0.3)),
+      mtx = Math.max(0, stx - (land - 0.1)); // the graphic's own animation starts when it lands
     comp.slots.forEach(([k, x, y, w, h], i) => {
-      const d = 0.1 + i * 0.2,
-        raw = clamp((stx - d) / 0.55),
+      const d = land + i * (s.dur < 2 ? 0.12 : 0.2),
+        raw = clamp((stx - d) / enterLen),
         e = easeOutCubic(raw),
         kind = comp.enters[i];
       ctx.save();
@@ -5428,7 +6205,7 @@
         ctx.globalAlpha *= e;
       }
       ctx.translate(-(x + w / 2), -(y + h / 2));
-      drawModule(ctx, k, id, sk, th, x, y, w, h, ta, stx, s, sc, seed + i * 11);
+      drawModule(ctx, k, id, sk, th, x, y, w, h, ta, mtx, s, sc, seed + i * 11);
       ctx.restore();
     });
     ctx.restore();
@@ -6223,6 +7000,9 @@
       footSweep();
     }
   }
+  /* how far through its shot the camera is: a designed set is one long shot, so the push does not restart on each line */
+  const camK = (s, t, st) =>
+    s.set ? clamp((t - s.set.t0) / Math.max(0.5, s.set.t1 - s.set.t0)) : st / s.dur;
   function drawFrame(ctx, p, tt) {
     const t = clamp(tt, 0, p.duration - 0.001),
       fx = p.fx;
@@ -6230,7 +7010,7 @@
       light = lum(th.bg) > 0.6;
     HAS_LOOK = !!th.look;
     /* over your own video the captions go where you put them (top, middle or bottom); the graphics make room */
-    TOP_LAYOUT = fx.layout === "top" || (fx.graphic === "scene" && !p.footage);
+    TOP_LAYOUT = fx.layout === "top" || ((fx.graphic === "scene" || fx.graphic === "designed") && !p.footage);
     BOTTOM_LAYOUT = fx.layout === "bottom";
     FACE = th.face || ["800", FONT];
     const s =
@@ -6257,7 +7037,9 @@
       BOTTOM_LAYOUT = false;
       CARD_CAP = { maxW: W - 150, maxH: 200, cy: H * 0.66 };
     }
-    if (fx.alternate && s.index % 2 === 1) {
+    /* a designed set can ask for a light or a dark background; the template's own background style stays */
+    const flip = s.set && s.set.bg && (s.set.bg === "light") !== light;
+    if ((fx.alternate && s.index % 2 === 1 && !s.set) || flip) {
       p.theme = invertTheme(p.theme);
       th = p.theme;
       light = lum(th.bg) > 0.6;
@@ -6308,7 +7090,7 @@
       ty = (vnoise(ta * 1.1 + 50) - 0.5) * 20;
       crot = (vnoise(ta * 0.9 + 100) - 0.5) * 0.02;
       zoom = 1.05;
-    } else if (fx.camera === "zoomout") zoom = 1.08 - 0.06 * (st / s.dur);
+    } else if (fx.camera === "zoomout") zoom = 1.08 - 0.06 * camK(s, t, st);
     else if (fx.camera === "orbit") {
       crot = Math.sin(ta * 0.5) * 0.014;
       tx = Math.sin(ta * 0.7) * 10;
@@ -6316,7 +7098,7 @@
     } else if (fx.camera === "pulse")
       zoom =
         1 + 0.02 * Math.pow(Math.max(0, Math.sin(ta * Math.PI * 2 * 2)), 3);
-    else if (fx.camera === "push") zoom = 1 + 0.045 * (st / s.dur);
+    else if (fx.camera === "push") zoom = 1 + 0.045 * camK(s, t, st);
     else if (fx.camera === "drift") {
       tx = Math.sin(ta * 0.6) * 14;
       ty = Math.cos(ta * 0.5) * 10;
@@ -6331,7 +7113,10 @@
       ty += (vnoise(t * 7 + 30) - 0.5) * 4;
     }
     /* transition (first moments of each scene) */
-    const te = easeOutCubic(clamp(stx / 0.45));
+    /* the lines of one designed set flow on without a new transition */
+    const inSet =
+      fx.graphic === "designed" && s.set && s.index > 0 && p.scenes[s.index - 1].set === s.set;
+    const te = inSet ? 1 : easeOutCubic(clamp(stx / 0.45));
     let tzoom = 1,
       tdx = 0,
       trot = 0;
@@ -6341,7 +7126,7 @@
     } else if (fx.transition === "zoom") tzoom = 1 + 0.32 * (1 - te);
     else if (fx.transition === "slide") tdx = (1 - te) * W * 0.7;
     else if (fx.transition === "whip") tdx = -(1 - te) * W * 0.8;
-    else if (fx.transition === "glitch" && stx < 0.3)
+    else if (fx.transition === "glitch" && stx < 0.3 && !inSet)
       tdx = (rnd(fnum * 3 + s.index) - 0.5) * 36;
 
     ctx.save();
@@ -6357,7 +7142,7 @@
       drawBg(ctx, p, ta, s);
     if (!foot && !TOP_LAYOUT && !s.clip && !(fx.graphic === "auto" && s.gfx))
       drawLook(ctx, p, t, s); // the templates' centrepieces would sit on top of a top caption
-    if (fx.transition === "ring" && stx < 0.7) {
+    if (fx.transition === "ring" && stx < 0.7 && !inSet) {
       const k = easeOutCubic(stx / 0.7);
       ctx.strokeStyle = rgba(th.ac, 0.5 * (1 - k));
       ctx.lineWidth = 10 * (1 - k) + 1;
@@ -6367,9 +7152,15 @@
     }
     drawOrbit(ctx, p, ta, stx, "back");
     if (!p.footage) drawParticles(ctx, p, ta, stx);
-    const scene = fx.graphic === "scene" && !s.clip,
+    const designed = fx.graphic === "designed" && !s.clip && !p.footage && s.set,
+      scene =
+        (fx.graphic === "scene" || (fx.graphic === "designed" && !(p.designed && s.type === "outro"))) &&
+        !s.clip &&
+        !designed,
       gfx = fx.graphic === "auto" && !s.clip && graphicOf(s);
-    if (fx.transition === "morph" && !foot) drawMorphIn(ctx, p, s, stx, th);
+    const sameSet = designed && s.index > 0 && p.scenes[s.index - 1].set === s.set;
+    if (fx.transition === "morph" && !foot && !s.part && !sameSet)
+      drawMorphIn(ctx, p, s, stx, th); // beats of one line flow on without the full-screen wipe
     if (scene) {
       ctx.save();
       try {
@@ -6377,6 +7168,16 @@
       } catch (e) {
         /* a bad frame must not stop the video */
         if (!drawFrame.warned) console.error("Graphic failed:", e);
+        drawFrame.warned = true;
+      }
+      ctx.restore();
+    }
+    if (designed) {
+      ctx.save();
+      try {
+        drawDesigned(ctx, p, s, t, th);
+      } catch (e) {
+        if (!drawFrame.warned) console.error("Designed scene failed:", e);
         drawFrame.warned = true;
       }
       ctx.restore();
@@ -6390,7 +7191,7 @@
       }
       ctx.restore();
     }
-    if (s.motif && !th.look && !s.clip && !gfx && !scene)
+    if (s.motif && !th.look && !s.clip && !gfx && !scene && !designed)
       drawMotif(
         ctx,
         s.motif,
@@ -6712,7 +7513,7 @@
       ctx.save();
       ctx.translate(
         W / 2,
-        fx.graphic === "scene" ? H - 150 : Math.min(y, H - 260),
+        fx.graphic === "scene" || fx.graphic === "designed" ? H - 150 : Math.min(y, H - 260),
       );
       ctx.scale(e * pulse, e * pulse);
       ctx.font = `800 40px ${FONT}`;
@@ -7038,6 +7839,11 @@
       scrubbing = false,
       ac = null,
       tickCb = null;
+    prepareDesign(p)
+      .then((n) => {
+        if (n) dirty = true; // redraw once the designed drawings are ready
+      })
+      .catch(() => {});
     const sound = { orig: !!o.orig, music: !!o.music };
     const stopAudio = () => {
       if (ac) {
@@ -7206,14 +8012,17 @@
         if (move) out.push({ t: t0, kind: "whoosh", g: 0.05 });
         else out.push({ t: t0, kind: "pop", f: 300 * v, g: 0.22 });
       }
-      if (p.fx.graphic === "scene" && p.fx.gfxsfx > 0) return;
-      if (p.fx.graphic === "scene") {
-        out.push({ t: t0 + 0.1, kind: "pop", f: 340 * v, g: 0.2 });
-        out.push({ t: t0 + 0.25, kind: "pop", f: 260 * v, g: 0.16 });
-        out.push({ t: t0 + 0.65, kind: "hit", g: 0.22 });
+      if (s.set) return; // a designed set has its own sounds
+      const sceneMode = p.fx.graphic === "scene" || p.fx.graphic === "designed";
+      if (sceneMode && p.fx.gfxsfx > 0) return;
+      if (sceneMode) {
+        const t1 = t0 + landAt(s, sceneOf(s)) - 0.1;
+        out.push({ t: t1 + 0.1, kind: "pop", f: 340 * v, g: 0.2 });
+        out.push({ t: t1 + 0.25, kind: "pop", f: 260 * v, g: 0.16 });
+        out.push({ t: t1 + 0.65, kind: "hit", g: 0.22 });
         for (let i = 0; i < 3; i++)
           out.push({
-            t: t0 + 0.5 + i * 0.14,
+            t: t1 + 0.5 + i * 0.14,
             kind: "click",
             f: 520 * Math.pow(1.19, i),
             g: 0.12,
@@ -7265,11 +8074,11 @@
   function gfxCuesOf(p) {
     const out = [],
       vol = p.fx.gfxsfx || 1;
-    if (p.fx.graphic !== "scene") return out;
+    if (p.fx.graphic !== "scene" && p.fx.graphic !== "designed") return out;
     p.scenes.forEach((s, si) => {
-      if (!s.text || !s.text.trim()) return;
+      if (!s.text || !s.text.trim() || s.set) return;
       const comp = composeOf(p, s),
-        t0 = s.start + 0.12,
+        t0 = s.start + landAt(s, sceneOf(s)) + 0.02,
         v = 0.92 + 0.16 * rnd(p.seed + si * 3),
         sc = sceneOf(s),
         g = (x) => x * vol;
@@ -7366,6 +8175,7 @@
     };
     const list = (p.fx.sfx ? cuesOf(p) : []).concat(
       p.fx.gfxsfx > 0 ? gfxCuesOf(p) : [],
+      p.fx.sfx || p.fx.gfxsfx > 0 ? designCuesOf(p) : [],
     );
     list.forEach((c) => {
       const t = now + c.t;
@@ -7774,6 +8584,7 @@
       throw new Error(
         "This browser cannot record video. Use Chrome, Edge, Firefox or Safari 14.1+.",
       );
+    await prepareDesign(p).catch(() => {}); // Claude's drawings are ready before the first frame
     const fps = o.fps || 30,
       canvas = document.createElement("canvas");
     canvas.width = W;
@@ -7966,6 +8777,9 @@
     preview,
     record,
     supported,
+    prepare: prepareDesign,
+    /* what Claude may use when it designs the scenes (see attachDesign) */
+    DESIGN: { stage: [W, STAGE_H], enters: DESIGN_IN, exits: DESIGN_OUT, idles: DESIGN_IDLE, acts: DESIGN_ACTS },
     W,
     H,
   };
