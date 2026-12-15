@@ -38,6 +38,59 @@
       ],
     },
     {
+      id: "dayplan-visa",
+      name: "14-day visa plan",
+      cat: "Travel",
+      lang: "English",
+      fits: ["faceless", "explainer"],
+      blurb: "A day-by-day plan on grid paper, with a day counter and tracker",
+      theme: "Day plan",
+      pace: "Punchy",
+      gfx: [],
+      mood: "tech",
+      fields: [
+        { k: "visa", label: "Which visas", def: "tourist or student" },
+        { k: "keyword", label: "Comment word", def: "PLAN" },
+      ],
+      blocks: [
+        [
+          "hook",
+          "Two weeks. That's all it takes to turn a weak visa file into a strong one.",
+        ],
+        ["body", "Here's the exact 14-day plan I'd follow before any {visa} visa."],
+        [
+          "body",
+          "Day one. Confirm the exact visa type. The wrong category can sink everything.",
+        ],
+        [
+          "body",
+          "Day three. Pull six months of bank statements and explain every big deposit.",
+        ],
+        [
+          "body",
+          "Day five. Check your name, birth date and passport number match on every page.",
+        ],
+        ["body", "Day seven. Write your own cover letter, not a copy-pasted one."],
+        [
+          "body",
+          "Day nine. Prove you'll come back: job letter, leave approval, property, family.",
+        ],
+        [
+          "body",
+          "Day eleven. Keep flights and hotels refundable until the visa is in your hand.",
+        ],
+        [
+          "body",
+          "Day thirteen. Do a mock interview: why this trip, why now, and who pays.",
+        ],
+        ["body", "Day fourteen. You file, calm and ready."],
+        [
+          "comment",
+          'Comment "{keyword}" and I will send you the free 14-day visa checklist.',
+        ],
+      ],
+    },
+    {
       id: "mistakes",
       name: "3 mistakes",
       cat: "Educate",

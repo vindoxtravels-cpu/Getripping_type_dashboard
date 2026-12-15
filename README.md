@@ -322,6 +322,7 @@ A reference video is turned into a script of its lines, not a summary. For a vid
 - `app.js`: the six screens, dialogs and app logic
 - `video.js`: the video engine (scene planner, animated renderer, effects, recorder, beat synthesizer)
 - `instagram.js`: Composio sign-in (OAuth with PKCE) and the Instagram client
+- `dayplan.js`: the Day plan style (grid paper, day counter, tracker, its sounds and the music ducking under the voice)
 - `templates.js`: the ready-made templates. `indic.js`: Indian scripts to English letters. `compress.js`: the video compressor
 - `captions.js`: auto captions (Whisper in the browser, word times snapped to the sound). `cloud.js`: videos from links, Dropbox, Drive, GitHub. `refstyle.js`: measures a reference video's editing style. `vendor/transformers.min.js`: the speech library, served from the site itself
 - `_headers`: no-cache and cross-origin isolation headers. `package.json`: dev tooling only (formatting); the app has no build step
@@ -345,9 +346,15 @@ A reference video is turned into a script of its lines, not a summary. For a vid
 - `tests/captions_words.test.js`, `tests/refstyle.test.js`, `tests/story.test.js`: word-timed captions, reference style measuring, story plans
 - Run everything: `for t in tests/*.test.js; do node $t >/dev/null && echo ok $t || echo FAIL $t; done; node tests/worker.test.mjs; python3 tests/helper_check.py`
 - `tests/cuts.test.js`, `tests/virality.test.js`, `tests/carousel.test.js`, `tests/reference_script.test.js`: cuts and shorts, the score, carousels from captions, reference scripts
+- `tests/dayplan.test.js`: the Day plan style: days, headings, figures and lists read from a script, sounds and ducking. Run `node tests/dayplan.test.js`
 - `tests/instagram.test.js`: checks the Composio sign-in and Instagram client against a stand-in for Composio. Run `node tests/instagram.test.js`
 
 Research on the reference landing page is on the [`rea-output` branch](../../tree/rea-output/2026-11-18-getripping-landing).
+
+## Day plan style
+**A day-by-day reel on grid paper.** Pick the **Day plan** look (first in Faceless and Explainer) or the **14-day visa plan** template. Every line of the script becomes one day: cream grid paper, a heading and a rolling "DAY 03" counter at the top, one chunky orange 3D graphic in the middle (a calendar, bars, a chart for a figure, document cards, an interview, a single bar, or the comment card), a giant faint day number behind, and a D1 to D13 tracker that plants a flag as each day passes. Captions pop in word by word with the key words in black boxes. Motion sounds come with every move (whoosh between lines, clicks as the counter rolls, pops for flags), and the music drops under the voice and comes back up in the pauses.
+
+It works with any script. "Day 3", "day three" or "on the third day" set the day; "14-day" or "two weeks" set the length; a script with no days counts steps instead. With Claude connected, Direct with Claude (or a render) also asks Claude for each line's heading, graphic and items, saved with the script until you change a line; without Claude the studio reads them from the words. The code is `dayplan.js` (drawing, sounds and the music ducking); `video.js` hands it the whole frame when the look is Day plan and there is no footage.
 
 ## Motion graphics
 

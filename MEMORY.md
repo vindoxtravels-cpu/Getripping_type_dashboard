@@ -46,6 +46,7 @@ python3 tests/helper_check.py
 All of the above passed on 2026-12-01.
 
 ## Not verified (say so plainly)
+- Day plan style (Dec 15): rendered end to end in Node with the real `video.js` and `dayplan.js` (frames and baked audio). Not run in a real browser or against a live Claude call for `AI.dayplan`.
 - Real Composio / Instagram / LinkedIn / Facebook / X flows with the user's accounts: tested against stand-ins plus reaching the real sign-in pages only.
 - Real OpenRouter calls and the Codex helper routes (written to the CLI's docs, not run against an install).
 - Deployed-site pairing in every browser; ElevenLabs and Verba voices with live accounts.
