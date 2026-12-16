@@ -47,6 +47,7 @@ Run all tests after any change; they must all pass. There is no build step and n
 - Rendering runs in real time; the tab must stay open. Scheduled posts fire only while Studio is open.
 - Whisper in the browser needs the COOP/COEP headers in `_headers`. Safari cannot reach the helper from an https page.
 - Instagram insight windows are 30 days at most.
+- Over your own video, timing comes from the speech: keep `captions[i].words` when captions change, and route edits through `speechPlan` (app.js) rather than words-per-second. Do not bring back random choices in `footModesOf`; `tests/speech_sync.test.js` checks it.
 - Files are versioned with query strings in `index.html` so a deploy is never half-cached; bump them when you change a script.
 
 ## How to add common things

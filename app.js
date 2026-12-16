@@ -3475,60 +3475,137 @@
       };
     });
   }
+  /**
+   * Over your own video, every script line is timed to the speech: when its first word is said it comes in, and each of its
+   * words (caption highlight, punch zoom, the graphic about it, its sound) lands when that word is said.
+   * The lines are matched to the words the speech model heard, so this holds after you edit, merge, split, add or remove
+   * lines, not only while the script is exactly the auto captions. Returns null when there is no speech to follow.
+   */
+  function speechPlan(sc, foot) {
+    const caps = (sc.captions || []).filter((c) => c && c.end > c.start);
+    if (!caps.length) return null;
+    const idx = sc.blocks
+      .map((b, i) => (b.text.trim() ? i : -1))
+      .filter((i) => i >= 0);
+    if (!idx.length) return null;
+    const paired = caps.length === idx.length;
+    /* the heard words in order; captions written before word times were kept get their line's words spread over it */
+    let speech = [];
+    caps.forEach((c, k) => {
+      const clip = c.clip || 0;
+      if (c.words && c.words.length)
+        c.words.forEach((x) =>
+          speech.push({ w: x.w, a: +x.a, b: +x.b, c: clip }),
+        );
+      else if (paired) {
+        const ws = Tools.words(sc.blocks[idx[k]].text),
+          len = ws.map((w) => w.length + 1),
+          sum = len.reduce((x, y) => x + y, 0) || 1;
+        let acc = 0;
+        ws.forEach((w, q) => {
+          const a = c.start + ((c.end - c.start) * acc) / sum;
+          acc += len[q];
+          speech.push({
+            w,
+            a,
+            b: c.start + ((c.end - c.start) * acc) / sum,
+            c: clip,
+          });
+        });
+      }
+    });
+    if (!speech.length) {
+      /* old captions with no words, and a script that no longer has one line per caption: the script is spread over the
+         stretches where the voice speaks, so it still keeps pace with the speech and pauses with it */
+      const total = caps.reduce((x, c) => x + (c.end - c.start), 0),
+        ws = idx.flatMap((i) => Tools.words(sc.blocks[i].text)),
+        len = ws.map((w) => w.length + 1),
+        sum = len.reduce((x, y) => x + y, 0) || 1;
+      const at = (f) => {
+        let left = f * total;
+        for (const c of caps) {
+          const d = c.end - c.start;
+          if (left <= d) return [c.start + left, c.clip || 0];
+          left -= d;
+        }
+        const l = caps[caps.length - 1];
+        return [l.end, l.clip || 0];
+      };
+      let acc = 0;
+      speech = ws.map((w, q) => {
+        const [a, clip] = at(acc / sum);
+        acc += len[q];
+        return { w, a, b: at(acc / sum)[0], c: clip };
+      });
+    }
+    speech.sort((x, y) => x.c - y.c || x.a - y.a);
+    const lines = Tools.alignScript(
+      idx.map((i) => Tools.words(sc.blocks[i].text)),
+      speech,
+    );
+    lines.forEach((l) => (l.clip = l.at.length ? l.at[0].c || 0 : 0));
+    /* lines said in cut or trimmed-away parts are left out of the video, and the first line left becomes the hook */
+    let pick = lines
+      .map((l, k) => (lineKept(foot.keep, l) ? k : -1))
+      .filter((k) => k >= 0);
+    if (!pick.length) pick = lines.map((l, k) => k);
+    let scp = sc;
+    if (pick.length !== lines.length) {
+      const keepB = new Set(pick.map((k) => idx[k]));
+      scp = Object.assign({}, sc, {
+        blocks: sc.blocks
+          .filter((b, i) => keepB.has(i))
+          .map((b, i) => (i === 0 ? Object.assign({}, b, { type: "hook" }) : b)),
+      });
+    }
+    const rt = foot.rate || 1,
+      out = (t, clip) => (foot.keep ? mapOut(foot.keep, t, clip) : t) / rt;
+    const timed = pick.map((k) => {
+      const l = lines[k],
+        /* how forcefully it is said: the caption line it overlaps most */
+        best = caps.reduce(
+          (acc, c) => {
+            const o =
+              (c.clip || 0) === l.clip
+                ? Math.min(c.end, l.end) - Math.max(c.start, l.start)
+                : -1;
+            return o > acc.o ? { o, c } : acc;
+          },
+          { o: 0, c: null },
+        );
+      return {
+        start: out(l.start, l.clip),
+        end: out(l.end, l.clip),
+        energy: best.c && best.c.energy != null ? best.c.energy : null,
+        at: l.at.map((x) => out(x.a, x.c || 0)),
+      };
+    });
+    const tm = Captions.timings(timed, foot.duration);
+    let t0 = 0;
+    tm.forEach((x, i) => {
+      x.at = timed[i].at.map((a) => Math.max(0, Math.min(x.dur - 0.05, a - t0)));
+      t0 += x.dur;
+    });
+    return {
+      sc: scp,
+      timings: tm,
+      energies: timed.every((l) => l.energy != null)
+        ? timed.map((l) => l.energy)
+        : null,
+    };
+  }
   const planFor = (sc) => {
     const vo = VO.get(sc.id),
       foot = footageFor(sc),
-      paired =
-        foot &&
-        !vo &&
-        sc.captions &&
-        sc.captions.length === sc.blocks.filter((b) => b.text.trim()).length;
-    let scp = sc,
-      lines = null,
-      pick = null;
-    if (paired) {
-      pick = sc.captions
-        .map((c, i) => (lineKept(foot.keep, c) ? i : -1))
-        .filter((i) => i >= 0);
-      if (!pick.length) pick = sc.captions.map((c, i) => i);
-      if (pick.length !== sc.captions.length) {
-        /* lines in cut or trimmed-away parts are left out of the video, and the first line left becomes the hook */
-        const idx = sc.blocks
-            .map((b, i) => (b.text.trim() ? i : -1))
-            .filter((i) => i >= 0),
-          keepB = new Set(pick.map((i) => idx[i]));
-        scp = Object.assign({}, sc, {
-          blocks: sc.blocks
-            .filter((b, i) => keepB.has(i))
-            .map((b, i) =>
-              i === 0 ? Object.assign({}, b, { type: "hook" }) : b,
-            ),
-        });
-      }
-      lines = pick.map((i) => {
-        const c = sc.captions[i];
-        const rt = foot.rate || 1;
-        return foot.keep
-          ? Object.assign({}, c, {
-              start: mapOut(foot.keep, c.start, c.clip) / rt,
-              end: mapOut(foot.keep, c.end, c.clip) / rt,
-            })
-          : rt !== 1
-            ? Object.assign({}, c, { start: c.start / rt, end: c.end / rt })
-            : c;
-      });
-    }
-    const caps = lines ? Captions.timings(lines, foot.duration) : null;
-    return RV.plan(scp, {
+      /* a voice-over is timed by its own speech; without one, your video's speech times everything */
+      sp = foot && !vo ? speechPlan(sc, foot) : null;
+    return RV.plan(sp ? sp.sc : sc, {
       clips: foot ? null : clipPlanFor(sc),
       pres: presenterFor(sc),
       footage: foot,
-      timings: caps,
-      energies:
-        caps && lines.every((c) => c.energy != null)
-          ? lines.map((c) => c.energy)
-          : null,
-      noOutro: !!caps,
+      timings: sp ? sp.timings : null,
+      energies: sp ? sp.energies : null,
+      noOutro: !!sp,
       handle: handle(),
       wps: wps(sc),
       audioDuration: vo ? vo.duration : foot ? Math.min(foot.duration, 90) : 0,
@@ -3715,6 +3792,18 @@
       return false;
     }
   }
+  /** What is kept of a caption line: its time, how forcefully it is said, and when each of its words is said. */
+  const capOf = (l, clip) => {
+    const c = { start: l.start, end: l.end, energy: l.energy };
+    if (l.words && l.words.length)
+      c.words = l.words.map((x) => ({
+        w: x.w,
+        a: +(+x.a).toFixed(2),
+        b: +(+x.b).toFixed(2),
+      }));
+    if (clip) c.clip = clip;
+    return c;
+  };
   /** Write the captions of a script from the speech in its own video. */
   async function makeCaptions(sc, lang, say) {
     const opts = typeof lang === "object" ? lang : { lang };
@@ -3725,14 +3814,16 @@
       blob,
       Object.assign({}, opts, { onStatus: say }),
     );
+    sc.captions = lines.map(capOf);
+    if (opts.keepScript && sc.blocks.some((b) => b.text.trim())) {
+      /* your own script stays as it is: the speech only tells the studio when each of its words is said */
+      invalidate(sc);
+      save();
+      return;
+    }
     sc.blocks = lines.map((l, i) => ({
       type: i === 0 ? "hook" : "body",
       text: l.text,
-    }));
-    sc.captions = lines.map((l) => ({
-      start: l.start,
-      end: l.end,
-      energy: l.energy,
     }));
     sc.dir = [];
     sc.hooks = [];
@@ -4046,8 +4137,8 @@
         ${videoTimelineHtml(sc, dis)}
         ${joinHtml(sc, dis)}
         <div class="capbox"><div class="lab">Auto captions</div>
-          <p class="muted small">${sc.captions ? `${sc.captions.length} caption lines from your video's speech. Change the words in Scripts; they stay timed to the speech.` : "Write the captions from the speech in your video. It runs in this browser, so the sound is never uploaded. The first time it downloads a small speech model."}</p>
-          <div class="row">${langSel("capLang", dis)}<button type="button" class="btn sm primary" id="capGo" ${dis}>${svg("mic", 14)} ${sc.captions ? "Generate again" : "Generate auto captions"}</button></div>
+          <p class="muted small">${sc.captions ? `Timed to your video's speech (${sc.captions.length} spoken lines). Edit, merge, split or add lines in Scripts: each line still comes in when it is said, and its zoom, graphic and sound land on its words.` : "Write the captions from the speech in your video. It runs in this browser, so the sound is never uploaded. The first time it downloads a small speech model. Have your own script? Time my script keeps your words and only listens for when each one is said."}</p>
+          <div class="row">${langSel("capLang", dis)}<button type="button" class="btn sm primary" id="capGo" ${dis}>${svg("mic", 14)} ${sc.captions ? "Generate again" : "Generate auto captions"}</button>${sc.blocks.some((b) => b.text.trim()) ? `<button type="button" class="btn sm" id="capTime" title="Keep the words of your script; listen to your video only for when each word is said" ${dis}>${svg("mic", 14)} Time my script</button>` : ""}</div>
           <p class="small" id="capNote"></p>
           <div class="switches"><label class="switch"><input type="checkbox" id="capShow" ${sc.footage.capOff ? "" : "checked"} ${dis}><span class="knob"></span><span>Show captions on the video</span></label></div>
           <div class="fxrow"><span>Caption position</span><div class="seg" id="capPos">${[
@@ -4207,10 +4298,29 @@
               RV.GFX.map((g) => g[0]),
             );
           fx.outline = true; // captions stay readable over real footage
+          sc.captions = null; // the old video's speech times nothing in this one
           invalidate(sc);
           save();
           toast("Video added · " + mmss(m.duration));
           viewProduction();
+          if (sc.blocks.some((b) => b.text.trim())) {
+            /* a written script: listen for when each of its words is said, so the edits follow the voice, not a guess */
+            try {
+              await makeCaptions(
+                sc,
+                Object.assign({}, capOptsOf("capLang"), { keepScript: true }),
+                () => {},
+              );
+              toast("Your script now follows the voice in the video");
+              viewProduction();
+            } catch (err) {
+              toast(
+                "Could not listen to the video (" +
+                  err.message +
+                  "). Press Time my script to try again.",
+              );
+            }
+          }
         } catch (err) {
           toast(err.message);
         }
@@ -4276,6 +4386,33 @@
             sc.footage[key] = +r.value / 100;
           });
     });
+    const ct = $("#capTime");
+    if (ct)
+      ct.onclick = async () => {
+        const note = $("#capNote");
+        busy(ct, true, "Listening…");
+        try {
+          const co = capOptsOf("capLang");
+          vidLang = co.lang;
+          vidOut = co.out;
+          vidQ = co.quality;
+          await makeCaptions(
+            sc,
+            Object.assign({}, co, { keepScript: true }),
+            (t) => {
+              if (note) note.textContent = t;
+            },
+          );
+          toast("Your script now follows the voice");
+          viewProduction();
+        } catch (err) {
+          busy(ct, false);
+          if (note) {
+            note.className = "warn small";
+            note.textContent = err.message;
+          }
+        }
+      };
     const cg = $("#capGo");
     if (cg)
       cg.onclick = async () => {
@@ -4513,12 +4650,7 @@
                   onStatus: (t) => jmsg(t),
                 });
               lines.forEach((l) => {
-                sc.captions.push({
-                  start: l.start,
-                  end: l.end,
-                  energy: l.energy,
-                  clip: j,
-                });
+                sc.captions.push(capOf(l, j));
                 sc.blocks.push({ type: "body", text: l.text });
               });
             } catch (err) {
