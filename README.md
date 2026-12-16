@@ -342,6 +342,7 @@ A reference video is turned into a script of its lines, not a summary. For a vid
 - `tests/helper.test.js`: checks how a deployed site pairs with the helper. Run `node tests/helper.test.js`
 - `tests/worker.test.mjs`: checks the Worker's sign-in relay. Run `node tests/worker.test.mjs`
 - `tests/templates.test.js`, `tests/indic.test.js`, `tests/compress.test.js`: templates, romanising, compression estimates
+- `tests/speech_sync.test.js`: edits over your own video follow its speech (script lined up with the heard words, word times, Mixed frames)
 - `tests/captions_words.test.js`, `tests/refstyle.test.js`, `tests/story.test.js`: word-timed captions, reference style measuring, story plans
 - Run everything: `for t in tests/*.test.js; do node $t >/dev/null && echo ok $t || echo FAIL $t; done; node tests/worker.test.mjs; python3 tests/helper_check.py`
 - `tests/cuts.test.js`, `tests/virality.test.js`, `tests/carousel.test.js`, `tests/reference_script.test.js`: cuts and shorts, the score, carousels from captions, reference scripts
@@ -378,6 +379,8 @@ The Motion graphics style also adopts the skill's sound rules: a **Sound design*
 ## Captions that follow the voice, and where they go
 
 Auto captions now use a time for every word, not one time for a whole phrase, so a line shows when its words are said (5 words at most, cut at a pause or a full stop). Each line is then moved onto the real sound: it starts when the voice starts and ends when it stops. On a 100-second test with ten sentences, every line started within 0.1 s of the voice (before, a line could show 2 s late). The video also stays within 0.45 s of the captions' clock while playing.
+
+**Edits follow your video's voice (2026-12-16).** Over your own video every edit now lands on the words as they are said: each caption word, the punch zoom on an emphasised word, the moment a graphic lands, and the switch between card, full screen and graphics. Studio listens to your video for every word's time and lines your script up with it, even when the script is split differently, reworded (numbers written as digits, a word changed) or has lines that were never said. Adding a video to a script that already has text listens straight away; **Time my script** in the captions box does it again after you edit the script, without changing your words. Mixed reframe picks the frame from what is said instead of at random: full screen for the hook and plain lines, the card for numbers, comparisons, lists, money, countries and ratings, graphics only for a strong line with a number, and it never changes on a very short line. Before, the words were spread over each line by their length, timing was dropped as soon as the script and the captions had a different number of lines, scene lengths came from a words-per-second guess, and Mixed chose the frame by dice. Run `node tests/speech_sync.test.js`. Checked in Node with the real drawing code on a stand-in talking video with real speech (word times made from the sound, because the Whisper model could not be downloaded in the test machine); not checked with Whisper running in a browser or in a live recording.
 
 Over your own video you can turn captions off, choose Top / Middle / Bottom, or place them anywhere with the two sliders. The `LINE 19` label and `@handle` no longer show on your own video unless you switch them on.
 

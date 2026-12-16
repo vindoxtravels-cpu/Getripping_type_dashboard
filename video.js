@@ -1466,7 +1466,9 @@
     if (idx < 0 && s.emph) idx = s.ws.findIndex((w) => s.emph.has(wordKey(w)));
     if (idx < 0 && sc && sc.key)
       idx = s.ws.findIndex((w) => key(w) === key(sc.key));
-    if (idx < 0 || s.at[idx] == null) return 0.1;
+    if (idx < 0 || s.at[idx] == null) return s.speech ? clamp(s.at[0] - 0.1, 0.1, s.dur * 0.5) : 0.1;
+    /* over your own video a line is one scene: its graphic waits for the very word, however far into the line it is said */
+    if (s.speech) return clamp(s.at[idx] - 0.15, 0.1, Math.max(0.1, s.dur - 0.6));
     return clamp(s.at[idx] - 0.15, 0.1, Math.max(0.1, Math.min(0.4, s.dur * 0.3)));
   }
 
@@ -1521,6 +1523,9 @@
       scenes.forEach((s, i) => {
         s.dur = Math.max(0.3, o.timings[i].dur);
         s.speech = { from: o.timings[i].from, to: o.timings[i].to }; // timed to the words in your own video
+        const at = o.timings[i].at;
+        if (Array.isArray(at) && at.length === s.ws.length && at.every((x) => isFinite(x)))
+          s.speech.at = at.slice(); // when each word is said, from the speech itself
       });
     else if (o.sceneDurations && o.sceneDurations.length === scenes.length)
       scenes.forEach((s, i) => {
@@ -1566,11 +1571,14 @@
       const chars = s.ws.map((w) => w.length + 2),
         sum = chars.reduce((a, c) => a + c, 0);
       let acc = 0;
-      s.at = chars.map((c) => {
-        const a = lead + (span * acc) / sum;
-        acc += c;
-        return a;
-      });
+      s.at =
+        s.speech && s.speech.at
+          ? s.speech.at.map((a) => clamp(a, 0, Math.max(0, s.dur - 0.05))) // each word shows when it is said
+          : chars.map((c) => {
+              const a = lead + (span * acc) / sum;
+              acc += c;
+              return a;
+            });
       const m =
         s.type === "comment" &&
         s.text.match(/comment\s+["“”']?([A-Za-z0-9]+)/i);
@@ -1593,27 +1601,46 @@
     };
   }
 
-  /** How each scene shows your own video: full screen, as a card (graphics above it), or hidden (graphics only). */
+  /** How each scene shows your own video: full screen, as a card (graphics above it), or hidden (graphics only).
+   * Mixed follows what is said: the picture shrinks to a card when a line has something to show (a number, a comparison,
+   * steps, money, countries, years, a rating), goes graphics-only for a forceful line with a number or a comparison, and is
+   * full screen on the hook and on plain talking. A line too short to settle keeps the frame it had, so the zoom never
+   * flickers, and a long stretch of one frame changes on the next line said with force. */
   function footModesOf(p) {
     const f = p.footage,
       n = p.scenes.length,
       gfx = p.fx.graphic === "scene" || p.fx.graphic === "designed";
     const r = (f && f.reframe) || "full";
-    let prev = "";
+    let prev = "",
+      run = 0;
     return p.scenes.map((s, i) => {
       let m = "full";
       if (r === "card") m = "card";
       else if (r === "mixed") {
-        const x = rnd(p.seed + i * 13 + 5);
-        if (i === 0 && n > 3 && gfx) m = "graphics";
-        else if (s.type === "outro") m = "full";
-        else if (prev === "graphics") m = x < 0.7 ? "card" : "full";
-        else if (x < 0.2 && gfx && n > 3) m = "graphics";
-        else m = x < 0.65 ? "card" : "full";
-        /* a scene with nothing to show, or a very short video, never hides the picture */
-        if (m === "graphics" && (n <= 3 || !s.text || !s.text.trim()))
-          m = "card";
+        const said = s.text && s.text.trim(),
+          sc = said && gfx ? sceneOf(s) : null,
+          en = s.energy == null ? 0.5 : s.energy,
+          data =
+            !!sc &&
+            !!(
+              sc.num ||
+              sc.compare ||
+              (sc.items && sc.items.length >= 3) ||
+              /\d/.test(sc.money || "") ||
+              sc.flags.length ||
+              sc.years.length >= 2 ||
+              sc.showRating
+            ),
+          strong = !!sc && (sc.num || sc.compare) && en > 0.66;
+        if (!said || s.type === "outro" || i === 0 || !gfx) m = "full";
+        else if (strong && n > 3 && prev !== "graphics") m = "graphics";
+        else if (data) m = "card";
+        else if (run >= 3 && en > 0.55) m = prev === "full" ? "card" : "full";
+        else m = prev === "card" && run < 2 ? "card" : "full";
+        /* too short to settle: keep the frame the line before had */
+        if (i > 0 && s.dur < 1.4 && prev && m !== prev) m = prev;
       }
+      run = m === prev ? run + 1 : 1;
       prev = m;
       return m;
     });

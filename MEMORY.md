@@ -27,6 +27,7 @@ A no-build vanilla-JS web app: Discover → Scripts → Studio → Calendar → 
 ## Gotchas
 - Cloudflare names (2026-12-15): the live app is the `app` Worker at app.vvisa-studio.workers.dev, so `wrangler.jsonc` says `"name": "app"`. Workers Builds only builds when that name matches the Worker it is connected to; the old `getripping-type-dashboard` Worker is the previous name. The helper side of the Cursor, Antigravity and Local options (`/api/tool/...` in the bridge) was never pushed here, so those options show "The helper can't do this yet" until it is.
 - Designed graphics (2026-12-15): `sc.design = {key, sets, at}` is made by `AI.design` (one storyboard call, then one call per set, 3 at a time) and attached in `plan()` via `attachDesign`. SVG layers are sanitised, rasterised once and cached (`DESIGN_IMG`); `ReelVideo.prepare(plan)` must run before preview or record. `num` already exists in `video.js`, so the design code uses `dnum`. Only tested with a hand-written design and a stubbed `ask`, not a live Claude call or a real browser recording.
+- Speech sync over your own video (2026-12-16): caption lines keep each word's time (`captions[i].words`, from `wordLines`, kept inside the line by `fitWords`). `speechPlan` in `app.js` lines the script up with the heard words (`Tools.alignScript`, a weighted LCS with fuzzy word matching) and hands `timings[i].at` (word times from the scene start) to `RV.plan`, which uses them for `s.at`, `landAt` and the punch camera. Old saved captions without `words` still work: the paired block's words are spread over its caption. Mixed reframe is chosen by content in `footModesOf` (no `rnd`). Untested: real Whisper in a browser and a live MediaRecorder render.
 - `ai.js` has `const URL` (Anthropic address) shadowing the global: use `window.URL`.
 - Prettier reformats JS; patch scripts must match formatted text.
 - Composio replies: normalise `data_preview`/`data`/`response_data`; surface real per-tool errors, never silent n/a.
@@ -43,7 +44,7 @@ for t in tests/*.test.js; do node $t >/dev/null && echo ok $t || echo FAIL $t; d
 node tests/worker.test.mjs
 python3 tests/helper_check.py
 ```
-All of the above passed on 2026-12-01.
+All of the above passed on 2026-12-16 (branch `real-video-follows-voice`).
 
 ## Not verified (say so plainly)
 - Real Composio / Instagram / LinkedIn / Facebook / X flows with the user's accounts: tested against stand-ins plus reaching the real sign-in pages only.

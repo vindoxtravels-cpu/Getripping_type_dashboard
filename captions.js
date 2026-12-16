@@ -223,6 +223,7 @@
         start: cur[0].a,
         end: cur[cur.length - 1].b,
         text: cur.map((x) => x.w).join(" "),
+        words: cur.map((x) => ({ w: x.w, a: x.a, b: x.b })), // each word's own time: the edits land on it
       });
       cur = [];
     };
@@ -239,6 +240,21 @@
     });
     flush();
     return out;
+  }
+  /** A line's words stay inside the line after its start and end were moved onto the sound, in order, never overlapping. */
+  function fitWords(l) {
+    if (!l.words || !l.words.length) return l;
+    const n = l.words.length;
+    let t = l.start;
+    l.words = l.words.map((x, i) => {
+      const room = l.end - 0.05 * (n - 1 - i); // leave each later word a sliver
+      const a = Math.min(Math.max(x.a, t), room),
+        b = Math.min(Math.max(x.b != null ? x.b : a + 0.2, a + 0.05), l.end);
+      t = Math.min(b, room + 0.05);
+      return { w: x.w, a: +a.toFixed(3), b: +b.toFixed(3) };
+    });
+    l.words[0].a = l.start; // the first word starts when the line starts
+    return l;
   }
   /** The model's word times can be a second early or late next to a pause. Each line's start and end are moved onto the
    * real sound: a line starts when the voice starts and ends when it stops. audio is 16 kHz mono. */
@@ -289,6 +305,7 @@
         out[i - 1].end = Math.max(out[i - 1].start + 0.1, mid);
         out[i].start = Math.max(out[i - 1].end, out[i].start);
       }
+    out.forEach(fitWords);
     return out;
   }
   /** Timed caption lines for a video/audio file: [{ start, end, text }]. */
@@ -409,6 +426,7 @@
     toLines,
     wordLines,
     snapLines,
+    fitWords,
     timings,
   };
 })();
