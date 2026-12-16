@@ -52,6 +52,7 @@ Run all tests after any change; they must all pass. There is no build step and n
 
 ## How to add common things
 - **A template or look:** add a `T(...)` line to `THEMES` in `video.js`, list it in `FORMATS`, add a `case` in `drawLook()` if it has a `look`. Run `node tests/templates.test.js`.
+- **The Day plan style:** all of its drawing, sounds and the music ducking are in `dayplan.js`; `video.js` hands it the frame when the theme has `dayplan: true` and there is no footage. Claude's optional per-line plan is `AI.dayplan` in `ai.js`, saved on the script as `sc.dayplan` with a key of the script's lines. Run `node tests/dayplan.test.js`.
 - **A graphic or effect:** add it to the options tables (`FX_OPTIONS`, `SWITCHES`, `PRESETS`) in `video.js`, teach the AI director prompt in `ai.js` about it.
 - **A hook pattern:** extend the pattern list in `tools.js` and the tests in `tests/tools.test.js`.
 - **A Worker route:** add it in `worker.js`, add `/path/*` to `run_worker_first` in `wrangler.jsonc` if it is not under `/api/`, and cover it in `tests/worker.test.mjs`.

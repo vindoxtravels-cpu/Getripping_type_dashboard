@@ -93,6 +93,11 @@
     T("Hand-drawn", "#fbfaf5", "#222222", "#0284c7", "#f59e0b", "dots"),
     T("Cartoon", "#ffe8f0", "#1a1a1a", "#e11d48", "#2563eb", "confetti"),
     T("UI", "#f8fafc", "#0f172a", "#6366f1", "#ec4899", "grid"),
+    /* a day-by-day plan on cream grid paper: 3D bars, rolling DAY counter, D1…Dn tracker (drawn by dayplan.js) */
+    T("Day plan", "#efeae0", "#18181a", "#e0622c", "#26262b", "grid", {
+      dayplan: true,
+      face: ["900", FONT],
+    }),
   ];
   const themeByName = (n) => THEMES.find((t) => t.name === n) || null;
 
@@ -104,6 +109,7 @@
       name: "Faceless",
       hint: "Text and motion only, no presenter",
       themes: [
+        "Day plan",
         "Glass",
         "Terminal",
         "Minimal",
@@ -164,6 +170,7 @@
       name: "Explainer",
       hint: "Teach one idea step by step",
       themes: [
+        "Day plan",
         "Explainer",
         "Terminal",
         "Sticky Notes",
@@ -1597,6 +1604,11 @@
       title: sc.title,
       footage: o.footage || null,
       designed, // how many lines have a designed set
+      /* Claude's heading, graphic and items for each line of a Day plan (only while the script is unchanged) */
+      dayplan:
+        theme.dayplan && sc.dayplan && window.DayPlan && sc.dayplan.key === window.DayPlan.keyOf(sc)
+          ? sc.dayplan
+          : null,
       seed: hashStr(sc.title + "|" + sc.blocks.map((b) => b.text).join("|")),
     };
   }
@@ -7030,7 +7042,13 @@
   /* how far through its shot the camera is: a designed set is one long shot, so the push does not restart on each line */
   const camK = (s, t, st) =>
     s.set ? clamp((t - s.set.t0) / Math.max(0.5, s.set.t1 - s.set.t0)) : st / s.dur;
+  /** The Day plan style draws the whole frame itself (dayplan.js), except over your own video. */
+  const dayPlanOn = (p) => !!(p.theme && p.theme.dayplan && !p.footage && window.DayPlan);
   function drawFrame(ctx, p, tt) {
+    if (dayPlanOn(p)) {
+      window.DayPlan.draw(ctx, p, tt, { wordKey, handle: p.handle });
+      return;
+    }
     const t = clamp(tt, 0, p.duration - 0.001),
       fx = p.fx;
     let th = p.theme,
@@ -7903,15 +7921,17 @@
           g.connect(ac.destination);
           if (pos < o.audioBuffer.duration) s.start(0, pos);
         }
-        if (wantMusic)
+        if (wantMusic) {
+          const mo = musicOut(ac, ac.destination, p, wantVoice ? o.audioBuffer : null, ac.currentTime, pos);
           scheduleBeat(
             ac,
-            ac.destination,
+            mo.dest,
             Math.max(3, p.duration - pos),
-            wantVoice || (sound.orig && p.footage) ? 0.05 : 0.16,
+            wantVoice || (sound.orig && p.footage) ? mo.vol : 0.16,
             p.seed,
             moodOf(p.theme, p.fx.mood),
           );
+        }
       } catch (e) {
         stopAudio();
       }
@@ -8200,10 +8220,12 @@
       o.start(time);
       o.stop(time + len + 0.02);
     };
-    const list = (p.fx.sfx ? cuesOf(p) : []).concat(
-      p.fx.gfxsfx > 0 ? gfxCuesOf(p) : [],
-      p.fx.sfx || p.fx.gfxsfx > 0 ? designCuesOf(p) : [],
-    );
+    const list = dayPlanOn(p)
+      ? window.DayPlan.cues(p, p.fx.gfxsfx > 0 ? p.fx.gfxsfx / 0.6 : 1) // the Day plan's own motion sounds
+      : (p.fx.sfx ? cuesOf(p) : []).concat(
+          p.fx.gfxsfx > 0 ? gfxCuesOf(p) : [],
+          p.fx.sfx || p.fx.gfxsfx > 0 ? designCuesOf(p) : [],
+        );
     list.forEach((c) => {
       const t = now + c.t;
       if (c.kind === "click") tone(t, c.f, c.f * 0.98, 0.16, c.g, "triangle");
@@ -8348,6 +8370,7 @@
     Glass: "cine",
     Aurora: "cine",
     Editorial: "cine",
+    "Day plan": "tech",
   };
   const moodOf = (th, pick) =>
     pick && MOODS[pick] ? pick : (th && MOOD_OF[th.name]) || "tech";
@@ -8575,6 +8598,15 @@
     ];
     return c.find((m) => MediaRecorder.isTypeSupported(m)) || "";
   }
+  /** Where the music goes. The Day plan style plays it louder and dips it under the voice (dayplan.js reads when the voice
+   * speaks); every other style keeps the music low under a voice-over, as before. */
+  function musicOut(ac, dest, p, voiceBuf, at, offset) {
+    if (!voiceBuf || !dayPlanOn(p)) return { dest, vol: voiceBuf ? 0.05 : 0.16 };
+    const g = ac.createGain();
+    g.connect(dest);
+    window.DayPlan.duck(g.gain, voiceBuf, { at, offset: offset || 0, hi: 1, lo: 0.3 });
+    return { dest: g, vol: 0.13 };
+  }
   /** Mix all the sound of the video (its own sound, the voice-over, the graphic sounds and the music) into ONE buffer, ahead of
    * time and faster than real time. The recording then only plays that one buffer, so nothing depends on dozens of sounds being
    * started on time while the picture is being drawn: a busy or sleepy tab cannot drop the sound part-way through. */
@@ -8595,15 +8627,17 @@
     }
     if (footBuf) footAudioStart(oc, dest, p, footBuf, !!o.audioBuffer);
     if (p.fx.sfx || p.fx.gfxsfx > 0) scheduleCues(oc, dest, p);
-    if (o.music !== false)
+    if (o.music !== false) {
+      const mo = musicOut(oc, dest, p, o.audioBuffer, 0);
       scheduleBeat(
         oc,
-        dest,
+        mo.dest,
         p.duration,
-        o.audioBuffer || (p.footage && p.footage.sound) ? 0.05 : 0.16,
+        o.audioBuffer || (p.footage && p.footage.sound) ? mo.vol : 0.16,
         p.seed,
         moodOf(p.theme, p.fx.mood),
       );
+    }
     return await oc.startRendering();
   }
   async function record(p, o = {}) {
@@ -8735,15 +8769,17 @@
       if (voice) voice.start(); // same moment as the video clock
       if (ac && dest && (p.fx.sfx || p.fx.gfxsfx > 0))
         scheduleCues(ac, dest, p);
-      if (ac && dest && o.music !== false)
+      if (ac && dest && o.music !== false) {
+        const mo = musicOut(ac, dest, p, o.audioBuffer, ac.currentTime);
         scheduleBeat(
           ac,
-          dest,
+          mo.dest,
           p.duration,
-          o.audioBuffer || (p.footage && p.footage.sound) ? 0.05 : 0.16,
+          o.audioBuffer || (p.footage && p.footage.sound) ? mo.vol : 0.16,
           p.seed,
           moodOf(p.theme, p.fx.mood),
         );
+      }
     }
     const loop = () => {
       step();

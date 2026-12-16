@@ -3644,8 +3644,18 @@
   /** Which script and template a design was drawn for: a changed line or template needs new drawings. */
   const designKey = (sc) =>
     sc.style.theme + "|" + sc.blocks.map((b) => b.text.trim()).join("|");
+  const isDayPlan = (sc) => !!(themeByName(sc.style.theme) || {}).dayplan;
   const wantsDesign = (sc) =>
-    sc.style.fx.graphic === "designed" && !sc.footage && (!sc.design || sc.design.key !== designKey(sc));
+    sc.style.fx.graphic === "designed" && !sc.footage && !isDayPlan(sc) && (!sc.design || sc.design.key !== designKey(sc));
+  /** The Day plan style asks Claude once per script for each line's day, heading and graphic (the words decide without it). */
+  const wantsDayplan = (sc) =>
+    isDayPlan(sc) && !sc.footage && window.DayPlan && (!sc.dayplan || sc.dayplan.key !== DayPlan.keyOf(sc));
+  async function dayplanScript(sc) {
+    const d = await AI.dayplan({ title: sc.title, blocks: sc.blocks, kinds: DayPlan.KINDS });
+    sc.dayplan = { key: DayPlan.keyOf(sc), lines: d.lines, at: Date.now() };
+    save();
+    return d;
+  }
   /** Claude designs each idea of the script as its own animated scene (see AI.design). Lines it could not draw keep the
    * ready-made scene graphics. */
   async function designScript(sc, say) {
@@ -3758,6 +3768,15 @@
         } catch (err) {
           if (err && err.nokey) throw err;
           toast("Claude could not draw the scenes, so the ready-made graphics are used: " + err.message);
+        }
+      }
+      if (wantsDayplan(sc)) {
+        if (btn) btn.innerHTML = `<span class="spin"></span> Claude is planning the days…`;
+        try {
+          await dayplanScript(sc);
+        } catch (err) {
+          if (err && err.nokey) throw err;
+          toast("Claude could not plan the days, so the words of each line pick the graphics: " + err.message);
         }
       }
       invalidate(sc);
@@ -4219,6 +4238,8 @@
         (b.onclick = () =>
           change(() => {
             sc.style.theme = b.dataset.theme;
+            /* the Day plan style comes with its motion sounds on */
+            if (isDayPlan(sc) && !(sc.style.fx.gfxsfx > 0)) sc.style.fx.gfxsfx = 0.6;
           })),
     );
     $$("#pace [data-pace]").forEach(
@@ -5193,6 +5214,14 @@
         await designScript(sc, (m) => plog(sc, "Visuals: " + m));
       } catch (err) {
         plog(sc, "Visuals: Claude could not draw the scenes, so the ready-made graphics are used (" + err.message + ")");
+      }
+    }
+    if (wantsDayplan(sc) && AI.configured()) {
+      plog(sc, "Visuals: Claude is planning the days");
+      try {
+        await dayplanScript(sc);
+      } catch (err) {
+        plog(sc, "Visuals: the words of each line pick the Day plan graphics (" + err.message + ")");
       }
     }
     const plan = planFor(sc);

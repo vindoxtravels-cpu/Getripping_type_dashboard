@@ -1104,6 +1104,48 @@ Return {"layers":[...],"acts":[...]}`,
     return { sets, failed };
   }
 
+  /** The Day plan style: for every line, the day it is about, a short heading for the top of the screen, which ready-made
+   * graphic shows it and the words on that graphic. `kinds` = DayPlan.KINDS. Returns { lines: [{ day, label, kind, items,
+   * value, prefix, unit }] } in the order of the blocks (empty objects for empty lines). */
+  async function dayplan({ title, blocks, kinds }) {
+    const lines = blocks.map((b, i) => ({ i, type: b.type, text: String(b.text || "").trim() })).filter((b) => b.text);
+    if (!lines.length) return { lines: [] };
+    const j = await ask({
+      json: true,
+      max: 2500,
+      system: DSYS,
+      user: `A short vertical video titled "${title}" shows a plan day by day (or step by step). The voice reads these lines:
+${lines.map((b) => `${b.i}. [${b.type}] ${b.text}`).join("\n")}
+
+For EVERY line give:
+- "i": its number
+- "day": the day of the plan the line is about (0 for the intro before day one; the last day for the call to action). If the script names no days, number the body lines as steps 1, 2, 3...
+- "label": a 2 to 4 word heading for the top of the screen, in plain words, like "PICK THE RIGHT VISA" or "YOUR MONEY STORY" (never the whole sentence)
+- "kind": the graphic that shows the line best, one of: ${kinds.join(", ")}. calendar = the days of the plan as tiles (good for the intro); bars = 2 to 5 options or things in a list, each a chunky bar; chart = one number the line says, with columns climbing; docs = 2 or 3 papers to prepare; talk = speaking to someone (an interview, a call); bar = one action that gets done; cta = the call to action
+- "items": the words on the graphic: for bars the options (1 to 3 words each, at most 5), for docs the papers (at most 3), for cta the offer in a few words; otherwise []
+- for chart only: "value" (the number), "prefix" (like "₹" or "$", or ""), "unit" (a short unit like "months", or "")
+Use only what the line says: never invent numbers, names, prices or documents.
+Return {"lines":[{"i":0,"day":0,"label":"...","kind":"calendar","items":[]}]}`,
+    });
+    const out = blocks.map(() => ({}));
+    (Array.isArray(j.lines) ? j.lines : []).forEach((x) => {
+      const i = Number(x && x.i);
+      if (!Number.isInteger(i) || !out[i] || !lines.some((l) => l.i === i)) return;
+      const day = Number(x.day);
+      out[i] = {
+        day: Number.isFinite(day) && day >= 0 ? Math.min(99, Math.round(day)) : null,
+        label: String(x.label || "").slice(0, 30),
+        kind: kinds.includes(x.kind) ? x.kind : null,
+        items: Array.isArray(x.items) ? x.items.map((v) => String(v).slice(0, 22)).filter(Boolean).slice(0, 5) : [],
+        value: x.value != null && x.value !== "" && isFinite(+x.value) ? +x.value : null,
+        prefix: String(x.prefix || "").slice(0, 3),
+        unit: String(x.unit || "").slice(0, 12),
+      };
+    });
+    if (!out.some((x) => x.kind || x.label)) throw new AIError("Claude could not plan the days. Try again.");
+    return { lines: out };
+  }
+
   /** Write a new script that follows the structure of a reel that performed well. */
   async function fromReference({ reference, topic, niche, humour }) {
     const r = reference,
@@ -1390,6 +1432,7 @@ Return {"title":"...","summary":"one sentence","facts":[{"text":"...","origin":"
     autoScripts,
     direct,
     design,
+    dayplan,
     analyseClip,
     pickClips,
     fromReference,
