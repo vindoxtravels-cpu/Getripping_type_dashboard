@@ -386,7 +386,185 @@
   const totalResults = (arms) =>
     Object.values((arms && arms.theme) || {}).reduce((a, x) => a + x.n, 0);
 
+  /* ---------- script lines timed to the speech in your own video ---------- */
+  const NUM_WORDS = {
+    zero: 0,
+    one: 1,
+    two: 2,
+    three: 3,
+    four: 4,
+    five: 5,
+    six: 6,
+    seven: 7,
+    eight: 8,
+    nine: 9,
+    ten: 10,
+    eleven: 11,
+    twelve: 12,
+    thirteen: 13,
+    fourteen: 14,
+    fifteen: 15,
+    sixteen: 16,
+    seventeen: 17,
+    eighteen: 18,
+    nineteen: 19,
+    twenty: 20,
+    thirty: 30,
+    forty: 40,
+    fifty: 50,
+    sixty: 60,
+    seventy: 70,
+    eighty: 80,
+    ninety: 90,
+    hundred: 100,
+    thousand: 1000,
+  };
+  /** A word as it is compared with the speech: lower case, no accents or punctuation, a spelled-out number as digits. */
+  const normWord = (w) => {
+    const k = String(w == null ? "" : w)
+      .toLowerCase()
+      .normalize("NFKD")
+      .replace(/[̀-ͯ]/g, "")
+      .replace(/[^\p{L}\p{N}]/gu, "");
+    return NUM_WORDS[k] != null ? String(NUM_WORDS[k]) : k;
+  };
+  function editRatio(a, b) {
+    if (Math.abs(a.length - b.length) > Math.max(a.length, b.length) / 2)
+      return 0;
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++)
+        cur[j] = Math.min(
+          prev[j] + 1,
+          cur[j - 1] + 1,
+          prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+        );
+      prev = cur;
+    }
+    return 1 - prev[b.length] / Math.max(a.length, b.length);
+  }
+  /** How alike a written word and a heard word are: 1 the same, 0.7 to 0.9 close (a typo, a plural, a fixed spelling), 0 not. */
+  function wordMatch(a, b) {
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    if (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)))
+      return 0.85;
+    const r = a.length >= 3 && b.length >= 3 ? editRatio(a, b) : 0;
+    return r >= 0.7 ? r * 0.9 : 0;
+  }
+  /**
+   * When each word of the script is said, from the words the speech model heard (each with its own time).
+   * The script may differ from what was said (a line edited, merged, split, added or left out): the words are lined up
+   * in order (the best-scoring alignment, so a word can only match a later word than the one before it), matched words take
+   * the time they were said, and words that were not heard share the time between their neighbours.
+   * script: [[word, ...], ...] one list per script line; speech: [{ w, a, b }, ...] in order.
+   * Returns one entry per line: { start, end, at: [{ a, b, c }] per word, heard: how many of its words were heard }
+   * (c is passed through from the speech word: which of several joined videos it is in).
+   */
+  function alignScript(script, speech) {
+    const flat = [],
+      lineOf = [];
+    script.forEach((ws, li) =>
+      ws.forEach((w) => {
+        flat.push(w);
+        lineOf.push(li);
+      }),
+    );
+    const sp = (speech || []).filter((x) => x && x.a != null && isFinite(x.a));
+    const n = flat.length,
+      m = sp.length;
+    const out = script.map(() => ({ start: 0, end: 0, at: [], heard: 0 }));
+    if (!n || !m) return out;
+    const A = flat.map(normWord),
+      B = sp.map((x) => normWord(x.w));
+    /* best total match score with no crossing pairs (a weighted longest common subsequence) */
+    const S = new Float32Array((n + 1) * (m + 1)),
+      idx = (i, j) => i * (m + 1) + j;
+    for (let i = 1; i <= n; i++)
+      for (let j = 1; j <= m; j++) {
+        const s = wordMatch(A[i - 1], B[j - 1]);
+        let v = Math.max(S[idx(i - 1, j)], S[idx(i, j - 1)]);
+        if (s > 0) v = Math.max(v, S[idx(i - 1, j - 1)] + s);
+        S[idx(i, j)] = v;
+      }
+    const pair = new Array(n).fill(-1);
+    for (let i = n, j = m; i > 0 && j > 0; ) {
+      const s = wordMatch(A[i - 1], B[j - 1]);
+      if (s > 0 && Math.abs(S[idx(i, j)] - (S[idx(i - 1, j - 1)] + s)) < 1e-4) {
+        pair[i - 1] = j - 1;
+        i--;
+        j--;
+      } else if (S[idx(i - 1, j)] >= S[idx(i, j - 1)]) i--;
+      else j--;
+    }
+    const t = new Array(n);
+    pair.forEach((j, i) => {
+      if (j >= 0)
+        t[i] = {
+          a: sp[j].a,
+          b: Math.max(
+            sp[j].a + 0.05,
+            sp[j].b != null ? sp[j].b : sp[j].a + 0.3,
+          ),
+          c: sp[j].c,
+        };
+    });
+    /* words not heard: spread over the speech between the heard words around them, by length */
+    for (let i = 0; i < n; ) {
+      if (pair[i] >= 0) {
+        i++;
+        continue;
+      }
+      let k = i;
+      while (k < n && pair[k] < 0) k++;
+      const jp = i > 0 ? pair[i - 1] : -1,
+        jn = k < n ? pair[k] : m;
+      let lo, hi;
+      if (jn - jp > 1) {
+        /* words were said in between that the script does not have: those words' time */
+        lo = sp[jp + 1].a;
+        hi = sp[jn - 1].b != null ? sp[jn - 1].b : sp[jn - 1].a + 0.3;
+      } else {
+        lo = jp >= 0 ? t[i - 1].b : sp[0].a;
+        hi =
+          jn < m
+            ? sp[jn].a
+            : sp[m - 1].b != null
+              ? sp[m - 1].b
+              : sp[m - 1].a + 0.3;
+      }
+      if (hi < lo) hi = lo;
+      const len = flat.slice(i, k).map((w) => String(w).length + 1),
+        sum = len.reduce((x, y) => x + y, 0);
+      let acc = 0;
+      for (let q = i; q < k; q++) {
+        const a = lo + ((hi - lo) * acc) / sum;
+        acc += len[q - i];
+        t[q] = {
+          a,
+          b: Math.max(a, lo + ((hi - lo) * acc) / sum),
+          c: sp[Math.max(0, Math.min(m - 1, jp + 1))].c,
+        };
+      }
+      i = k;
+    }
+    t.forEach((x, i) => {
+      const o = out[lineOf[i]];
+      o.at.push(x);
+      if (pair[i] >= 0) o.heard++;
+    });
+    out.forEach((o) => {
+      if (!o.at.length) return;
+      o.start = o.at[0].a;
+      o.end = Math.max(o.start + 0.2, o.at[o.at.length - 1].b);
+    });
+    return out;
+  }
+
   const API = {
+    normWord,
+    alignScript,
     words,
     parseReelUrl,
     sentences,
