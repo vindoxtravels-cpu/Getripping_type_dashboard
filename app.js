@@ -99,6 +99,13 @@
       title: "Remix your winners",
       sub: "Turn a winning video into a carousel and a batch of fresh hooks.",
     },
+    {
+      id: "compete",
+      name: "Compete",
+      icon: "users",
+      title: "See where you stand",
+      sub: "Your Instagram and Meta ads next to your competitors, week by week, and what your own ads brought in.",
+    },
   ];
   const FEED = [
     {
@@ -310,6 +317,7 @@
     kb: { docs: [], audience: "", tone: "" },
     insightsAcct: "",
     learn: { arms: {}, log: [] },
+    compete: null,
   });
   let S;
   try {
@@ -321,6 +329,22 @@
     S = defaultState();
   }
   if (!S.learn || !S.learn.arms) S.learn = { arms: {}, log: [] };
+  if (!S.compete || typeof S.compete !== "object") S.compete = {};
+  S.compete = Object.assign(
+    {
+      list: null, // null until the page first opens, then the starter list
+      history: {},
+      last: null,
+      tab: "rivals",
+      sort: "followers",
+      adsAcct: "",
+      adAccount: "",
+      adAccounts: [],
+      days: 7,
+      res: null,
+    },
+    S.compete,
+  );
   const wps = (sc) => PACES[sc.style.pace] || 2.6;
   function normalizeScript(sc) {
     sc.style = sc.style || {};
@@ -1210,7 +1234,8 @@
       el.classList.toggle("done", i < S.stage);
       el.setAttribute("aria-current", i === S.stage ? "step" : "false");
     });
-    $("#stageLabel").textContent = `Step ${S.stage + 1} of 6 · ${st.name}`;
+    $("#stageLabel").textContent =
+      `Step ${S.stage + 1} of ${STAGES.length} · ${st.name}`;
     $("#stepBar").innerHTML = STAGES.map(
       (_, i) =>
         `<i class="${i < S.stage ? "done" : i === S.stage ? "on" : ""}"></i>`,
@@ -1225,7 +1250,7 @@
     moveGlider();
   }
   function go(i) {
-    S.stage = clamp(i, 0, 5);
+    S.stage = clamp(i, 0, STAGES.length - 1);
     save();
     const v = $("#view");
     v.classList.remove("enter");
@@ -7030,6 +7055,450 @@
     $("#again").onclick = () => go(0);
   }
 
+  /* ---------- Compete: you next to your competitors, and your Meta ad results (logic in rivals.js) ---------- */
+  const C = () => S.compete;
+  let competeBusy = "";
+  const ownHandles = () => {
+    const l = IG.list()
+      .map((a) => a.username)
+      .filter(Boolean);
+    return l.length
+      ? l
+      : S.handle && S.handle !== "yourbrand"
+        ? [S.handle]
+        : [];
+  };
+  function competeList() {
+    if (!Array.isArray(C().list)) {
+      C().list = Rivals.starterList(ownHandles());
+      save();
+    }
+    return C().list;
+  }
+  const pct = (v) =>
+    v == null
+      ? "n/a"
+      : (v >= 10 ? v.toFixed(0) : v.toFixed(v >= 1 ? 1 : 2)) + "%";
+  const igLink = (h) =>
+    h
+      ? `<a href="https://www.instagram.com/${encodeURIComponent(h)}/" target="_blank" rel="noopener">@${esc(h)}</a>`
+      : '<span class="muted">no Instagram</span>';
+  const signedChange = (v, kind) => {
+    if (v == null || v === 0) return "";
+    const s =
+      kind === "pct"
+        ? Math.abs(v).toFixed(1) + " pts"
+        : Math.abs(v) >= 1000
+          ? fmt(Math.abs(v))
+          : Math.round(Math.abs(v)).toLocaleString();
+    return `<small class="wk ${v > 0 ? "up" : "down"}">${v > 0 ? "▲" : "▼"} ${s}</small>`;
+  };
+
+  function viewCompete() {
+    const c = C();
+    const tabs = `<div class="seg" role="tablist" aria-label="Compete views"><button type="button" role="tab" data-ctab="rivals" class="${c.tab === "rivals" ? "on" : ""}" aria-selected="${c.tab === "rivals"}">Competitors</button><button type="button" role="tab" data-ctab="results" class="${c.tab === "results" ? "on" : ""}" aria-selected="${c.tab === "results"}">Your ad results</button></div>`;
+    if (c.tab === "results") viewResults(tabs);
+    else viewRivals(tabs);
+    $$("[data-ctab]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          c.tab = b.dataset.ctab;
+          save();
+          viewCompete();
+        }),
+    );
+  }
+
+  function viewRivals(tabs) {
+    const c = C(),
+      list = competeList(),
+      last = c.last,
+      rows = last ? last.rows : [];
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    /* rows for everyone on the list, with numbers where the last refresh had them and typed-in site visits */
+    const table = list.map((x) =>
+      Object.assign(
+        {
+          id: x.id,
+          name: x.name,
+          ig: x.ig,
+          own: !!x.own,
+          followers: null,
+          perWeek: null,
+          engagement: null,
+          views: null,
+          ads: null,
+        },
+        byId.get(x.id) || {},
+        {
+          name: x.name,
+          ig: x.ig,
+          own: !!x.own,
+          why: x.why || "",
+          visits: x.visits == null ? null : x.visits,
+          visitsSource: x.visitsSource || "",
+        },
+      ),
+    );
+    const prev = Rivals.lastWeek(c.history, last ? last.at : Date.now());
+    const prevOf = (id, k) =>
+      prev && prev.rows[id] && prev.rows[id][k] != null
+        ? prev.rows[id][k]
+        : null;
+    const ranked = Rivals.rank(table, c.sort);
+    const me = table.find((r) => r.own);
+    const stand = me ? Rivals.standing(table, me.id) : null;
+    const cost = Rivals.cost(list);
+    const stamp = last
+      ? `<span class="chip live"><i class="dot"></i> Week ${Rivals.weekKey(last.at).split("-W")[1]} · updated ${new Date(last.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>`
+      : '<span class="chip">Not refreshed yet</span>';
+    const refreshBtn = `<button class="btn primary" id="rvRefresh" type="button" ${competeBusy ? "disabled" : ""}>${competeBusy === "rivals" ? '<span class="spin"></span> Reading…' : `${svg("refresh", 16)} Refresh`}</button>`;
+    const head = `<div class="toolbar">${tabs}${stamp}<span class="spacer"></span><span class="muted small" title="ScrapeCreators on Composio's instant account, billed to your Composio wallet">About $${cost.toFixed(3)} a refresh</span>${refreshBtn}</div>`;
+    const place = (k) =>
+      stand && stand[k] && stand[k].place
+        ? `<span class="rank">#${stand[k].place}<small> of ${stand[k].of}</small></span>`
+        : '<span class="rank na">–</span>';
+    const kpis = me
+      ? `<div class="kpis cmp">${[
+          [
+            "users",
+            "Followers",
+            "followers",
+            me.followers != null ? fmt(me.followers) : "n/a",
+          ],
+          ["heart", "Engagement", "engagement", pct(me.engagement)],
+          [
+            "pen",
+            "Posts a week",
+            "perWeek",
+            me.perWeek != null ? String(me.perWeek) : "n/a",
+          ],
+          [
+            "flame",
+            "Active ads",
+            "ads",
+            me.ads != null ? String(me.ads) : "n/a",
+          ],
+        ]
+          .map(
+            ([ic, l, k, v], i) =>
+              `<div class="kpi" style="--i:${i}"><div class="l">${svg(ic, 16)} ${l} · ${esc(me.ig ? "@" + me.ig : me.name)}</div><div class="v">${place(k)}</div><div class="vs"><span>${esc(v)}</span></div></div>`,
+          )
+          .join("")}</div>`
+      : `<div class="panel cnote"><p class="muted">Connect your Instagram (left), or add your own account below with “This is me” ticked, to see where you rank.</p></div>`;
+    const maxOf = (k) => Math.max(1, ...table.map((r) => r[k] || 0));
+    const bar = (r, k) =>
+      r[k] == null
+        ? ""
+        : `<i class="cbar" style="width:${Math.max(2, (r[k] / maxOf(k)) * 100)}%"></i>`;
+    const th = (k, l) =>
+      `<th><button type="button" data-sort="${k}" class="${c.sort === k ? "on" : ""}" title="Rank by ${l.toLowerCase()}">${l}${c.sort === k ? " ▾" : ""}</button></th>`;
+    const cell = (r, k, text, ch) =>
+      `<td class="num ${c.sort === k ? "sorted" : ""}"><span>${text}</span>${ch || ""}${c.sort === k ? bar(r, k) : ""}</td>`;
+    const body = ranked
+      .map((r) => {
+        const adsText = r.ads == null ? "n/a" : r.ads + (r.adsMore ? "+" : "");
+        return `<tr class="${r.own ? "me" : ""}">
+        <td class="pl">${r.place || "–"}</td>
+        <td class="who"><b>${esc(r.name)}</b>${r.own ? ' <span class="chip blue tiny">You</span>' : ""}<br><small>${igLink(r.ig)}</small>${r.error ? `<br><small class="err" title="${esc(r.error)}">${esc(r.error.slice(0, 60))}</small>` : ""}</td>
+        ${cell(r, "followers", r.followers == null ? "n/a" : fmt(r.followers), signedChange(Rivals.change(r.followers, prevOf(r.id, "followers"))))}
+        ${cell(r, "perWeek", r.perWeek == null ? "n/a" : (r.estimate ? "~" : "") + r.perWeek, signedChange(Rivals.change(r.perWeek, prevOf(r.id, "perWeek"))))}
+        ${cell(r, "engagement", pct(r.engagement), signedChange(Rivals.change(r.engagement, prevOf(r.id, "engagement")), "pct"))}
+        ${cell(r, "views", r.views == null ? "n/a" : fmt(r.views), "")}
+        ${cell(r, "ads", adsText, signedChange(Rivals.change(r.ads, prevOf(r.id, "ads"))))}
+        <td class="num visits"><input type="text" inputmode="numeric" data-visits="${esc(r.id)}" value="${r.visits == null ? "" : r.visits}" placeholder="add" aria-label="Site visits a month for ${esc(r.name)}" title="${esc(r.visitsSource ? "From " + r.visitsSource : "Type a monthly figure from Similarweb, Semrush or your own analytics")}"></td>
+        <td class="act"><button class="btn sm ghost" type="button" data-drop="${esc(r.id)}" title="Remove ${esc(r.name)}" aria-label="Remove ${esc(r.name)}">${svg("x", 14)}</button></td></tr>`;
+      })
+      .join("");
+    const empty = !last
+      ? `<p class="muted small pad">Press Refresh to read everyone’s public numbers. Each refresh is saved as that week’s snapshot, so next week shows the change.</p>`
+      : "";
+    $("#view").innerHTML =
+      head +
+      kpis +
+      `<div class="panel cmpt"><div class="ph"><h3>Ranked by ${esc((Rivals.METRICS.find((m) => m.key === c.sort) || {}).label || "")}</h3><span class="muted small">${prev ? "▲▼ change since week " + Rivals.weekKey(prev.at).split("-W")[1] : "Changes show from your second week"}</span></div>${empty}
+      <div class="tscroll"><table class="ctable"><thead><tr><th>#</th><th>Account</th>${th("followers", "Followers")}${th("perWeek", "Posts / wk")}${th("engagement", "Engagement")}${th("views", "Avg views")}${th("ads", "Active ads")}${th("visits", "Site visits / mo")}<th></th></tr></thead><tbody>${body}</tbody></table></div></div>
+      <div class="an cmpgrid"><div class="panel"><div class="ph"><h3>Add a competitor</h3></div>
+      <form id="rvAdd" class="rvadd"><input name="name" placeholder="Name" aria-label="Name" required><input name="ig" placeholder="Instagram @handle or link" aria-label="Instagram"><input name="page" placeholder="Facebook Page id or Ad Library link" aria-label="Facebook Page id"><label class="small"><input type="checkbox" name="own"> This is me</label><button class="btn" type="submit">${svg("plus", 16)} Add</button></form>
+      <p class="muted small">The Page id is the number in a Meta Ad Library link (view_all_page_id=…). It lets Studio count their active ads in India.</p></div>
+      <div class="panel"><div class="ph"><h3>Where the numbers come from</h3></div><ul class="srcs small muted">
+      <li><b>Followers, posts a week, engagement, views:</b> their public Instagram profile and latest 12 posts, through Composio (ScrapeCreators). Engagement is average likes plus comments per post over followers. Posts under a day old are left out of it; “~” means the week was worked out from fewer days.</li>
+      <li><b>Active ads:</b> Meta’s public Ad Library for India, by Facebook Page. “30+” means more than one page of ads.</li>
+      <li><b>Site visits:</b> no connected tool gives these, so type them in from Similarweb or Semrush.</li></ul>
+      <button class="btn sm" type="button" id="rvReset">Start the list again</button></div></div>`;
+    $$("[data-sort]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          c.sort = b.dataset.sort;
+          save();
+          viewCompete();
+        }),
+    );
+    $$("[data-drop]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          c.list = c.list.filter((x) => x.id !== b.dataset.drop);
+          save();
+          viewCompete();
+        }),
+    );
+    $$("[data-visits]").forEach(
+      (inp) =>
+        (inp.onchange = () => {
+          const x = c.list.find((y) => y.id === inp.dataset.visits),
+            v = parseFloat(String(inp.value).replace(/[^\d.]/g, ""));
+          if (!x) return;
+          x.visits = isFinite(v) ? Math.round(v) : null;
+          x.visitsSource = isFinite(v) ? "typed in " + ymd(new Date()) : "";
+          save();
+          viewCompete();
+        }),
+    );
+    $("#rvAdd").onsubmit = (e) => {
+      e.preventDefault();
+      const f = e.target,
+        name = f.name.value.trim(),
+        ig = Rivals.handleOf(f.ig.value),
+        pageId = Rivals.pageIdOf(f.page.value);
+      if (!name) return;
+      if (f.ig.value.trim() && !ig)
+        return toast("That Instagram handle doesn’t look right");
+      if (f.page.value.trim() && !pageId)
+        return toast("Use the number from the Ad Library link");
+      let id = Rivals.slug(name);
+      while (c.list.some((x) => x.id === id)) id += "-2";
+      c.list.push({ id, name, ig, pageId, own: f.own.checked, why: "" });
+      save();
+      toast(name + " added. Press Refresh to read their numbers.");
+      viewCompete();
+    };
+    $("#rvReset").onclick = () => {
+      if (
+        !confirm(
+          "Go back to the suggested list? Your typed site visits go too.",
+        )
+      )
+        return;
+      c.list = null;
+      save();
+      viewCompete();
+    };
+    $("#rvRefresh").onclick = refreshRivals;
+  }
+
+  async function refreshRivals() {
+    const c = C();
+    if (!IG.signedIn()) {
+      toast("Sign in with Composio first");
+      return openIg();
+    }
+    const list = competeList(),
+      calls = Rivals.plan(list);
+    if (!calls.length) return toast("Add a competitor first");
+    competeBusy = "rivals";
+    viewCompete();
+    try {
+      const replies = [];
+      for (let i = 0; i < calls.length; i += 40)
+        replies.push(
+          ...(await IG.read(
+            calls.slice(i, i + 40).map((x) => ({ tool: x.tool, args: x.args })),
+          )),
+        );
+      const now = Date.now(),
+        rows = Rivals.collect(list, calls, replies, now);
+      c.last = { at: now, rows };
+      c.history = Rivals.remember(c.history, rows, now);
+      save();
+      const bad = rows.filter((r) => r.error).length;
+      toast(
+        bad
+          ? `Updated. ${bad} account${bad > 1 ? "s" : ""} had a problem; hover the note.`
+          : "Updated",
+      );
+    } catch (e) {
+      toast(e.message || "Couldn’t read the numbers");
+    }
+    competeBusy = "";
+    if (onStage("compete")) viewCompete();
+  }
+
+  function viewResults(tabs) {
+    const c = C(),
+      res = c.res,
+      cur =
+        (c.adAccounts.find((a) => a.id === c.adAccount) || {}).currency ||
+        "INR";
+    const money = (v) => Rivals.fmtMoney(v, cur);
+    const stamp =
+      res && res.at
+        ? `<span class="chip live"><i class="dot"></i> From Meta · ${new Date(res.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>`
+        : '<span class="chip">Not loaded yet</span>';
+    const acctSel =
+      c.adAccounts.length > 1
+        ? `<select id="adAcct" aria-label="Ad account">${c.adAccounts.map((a) => `<option value="${esc(a.id)}" ${a.id === c.adAccount ? "selected" : ""}>${esc(a.name || a.id)}</option>`).join("")}</select>`
+        : "";
+    const daysSel = `<select id="adDays" aria-label="Date range">${[7, 14, 30].map((d) => `<option value="${d}" ${d === c.days ? "selected" : ""}>Last ${d} days</option>`).join("")}</select>`;
+    const btn = `<button class="btn primary" id="adRefresh" type="button" ${competeBusy ? "disabled" : ""}>${competeBusy === "results" ? '<span class="spin"></span> Reading…' : `${svg("refresh", 16)} Refresh`}</button>`;
+    const head = `<div class="toolbar">${tabs}${stamp}${acctSel}<span class="spacer"></span>${daysSel}${btn}</div>`;
+    let main;
+    if (res && res.needsConnect) {
+      main = `<div class="panel errbox"><h3>Connect Meta Ads</h3><p>Studio reads your ad spend and leads through Composio, read only. It can’t change ads or budgets.</p><div class="row"><button class="btn primary" id="adConnect" type="button">Connect Meta Ads</button></div></div>`;
+    } else if (res && res.error) {
+      main = `<div class="panel errbox"><h3>Couldn’t read your ad results</h3><p>${esc(res.error)}</p></div>`;
+    } else if (!res || !res.total) {
+      main = `<div class="panel cnote"><p class="muted">Press Refresh to read spend, leads and cost per lead from your Meta ad account. This is read only and free.</p></div>`;
+    } else {
+      const t = res.total,
+        ads = res.ads || [],
+        daily = res.daily || [];
+      const best = ads.find((a) => a.cpl != null);
+      const maxS = Math.max(1, ...daily.map((d) => d.spend));
+      const maxL = Math.max(1, ...daily.map((d) => d.leads));
+      main = `<div class="kpis">${[
+        ["chart", "Spent", money(t.spend)],
+        ["users", "Leads", String(t.leads)],
+        ["flame", "Cost per lead", t.cpl == null ? "n/a" : money(t.cpl)],
+        ["heart", "WhatsApp chats", String(t.chats)],
+      ]
+        .map(
+          ([ic, l, v], i) =>
+            `<div class="kpi" style="--i:${i}"><div class="l">${svg(ic, 16)} ${l}</div><div class="v"><span class="plain">${esc(v)}</span></div></div>`,
+        )
+        .join("")}</div>
+      <div class="an"><div class="panel"><div class="ph"><h3>Ads, cheapest lead first</h3><span class="muted small">${t.ctr == null ? "" : "Click rate " + t.ctr.toFixed(1) + "%"}</span></div>
+      <div class="tscroll"><table class="ctable"><thead><tr><th>Ad</th><th>Spent</th><th>Leads</th><th>Cost per lead</th><th>Clicks</th></tr></thead><tbody>${ads
+        .map(
+          (a) =>
+            `<tr class="${best && a.id === best.id ? "me" : ""}"><td class="who"><b>${esc(a.name)}</b><br><small class="muted">${esc(a.campaign)}</small></td><td class="num">${money(a.spend)}</td><td class="num">${a.leads}</td><td class="num">${a.cpl == null ? "n/a" : money(a.cpl)}</td><td class="num">${a.clicks}</td></tr>`,
+        )
+        .join("")}</tbody></table></div></div>
+      <div class="panel"><div class="ph"><h3>By day</h3><span class="muted small"><i class="key sp"></i> spend <i class="key ld"></i> leads</span></div>
+      <div class="days">${daily
+        .map(
+          (d) =>
+            `<div class="day" title="${esc(d.day)}: ${esc(money(d.spend))}, ${d.leads} leads"><div class="bars"><i class="sp" style="height:${(d.spend / maxS) * 100}%"></i><i class="ld" style="height:${(d.leads / maxL) * 100}%"></i></div><small>${esc(d.day.slice(8))}</small></div>`,
+        )
+        .join(
+          "",
+        )}</div><p class="muted small">Leads are Meta’s lead form count. They stay in Meta’s Leads Center; Studio reads only the totals.</p></div></div>`;
+    }
+    $("#view").innerHTML = head + main;
+    const as = $("#adAcct");
+    if (as)
+      as.onchange = (e) => {
+        c.adAccount = e.target.value;
+        c.res = null;
+        save();
+        refreshResults();
+      };
+    $("#adDays").onchange = (e) => {
+      c.days = +e.target.value;
+      save();
+      refreshResults();
+    };
+    $("#adRefresh").onclick = refreshResults;
+    const cn = $("#adConnect");
+    if (cn)
+      cn.onclick = async () => {
+        busy(cn, true, "Opening…");
+        try {
+          window.open(await IG.linkAds(), "_blank", "noopener");
+        } catch (e) {
+          toast(e.message);
+        }
+        busy(cn, false);
+      };
+  }
+
+  async function refreshResults() {
+    const c = C();
+    if (!IG.signedIn()) {
+      toast("Sign in with Composio first");
+      return openIg();
+    }
+    competeBusy = "results";
+    viewCompete();
+    try {
+      const conns = await IG.adsConnections();
+      if (!conns.length) {
+        c.res = { needsConnect: true };
+      } else {
+        if (!conns.some((x) => x.id === c.adsAcct)) c.adsAcct = conns[0].id;
+        if (!c.adAccount) {
+          const [r] = await IG.read(
+            [
+              {
+                tool: "METAADS_GET_AD_ACCOUNTS",
+                args: { fields: "id,name,currency,account_status", limit: 50 },
+              },
+            ],
+            c.adsAcct,
+          );
+          if (!r.ok) throw new Error(r.error);
+          c.adAccounts = Rivals.adAccounts(r.data);
+          if (!c.adAccounts.length)
+            throw new Error("No ad account came back from Meta.");
+          c.adAccount = c.adAccounts[0].id;
+        }
+        const until = new Date(),
+          since = new Date(Date.now() - (c.days - 1) * 86400000);
+        const range = { since: ymd(since), until: ymd(until) };
+        const [byAd, byDay] = await IG.read(
+          [
+            {
+              tool: "METAADS_GET_INSIGHTS",
+              args: {
+                object_id: c.adAccount,
+                level: "ad",
+                fields: [
+                  "ad_id",
+                  "ad_name",
+                  "campaign_name",
+                  "spend",
+                  "impressions",
+                  "clicks",
+                  "actions",
+                ],
+                time_range: range,
+                time_increment: "all_days",
+                limit: 100,
+              },
+            },
+            {
+              tool: "METAADS_GET_INSIGHTS",
+              args: {
+                object_id: c.adAccount,
+                level: "account",
+                fields: ["spend", "impressions", "clicks", "actions"],
+                time_range: range,
+                time_increment: 1,
+                limit: 100,
+              },
+            },
+          ],
+          c.adsAcct,
+        );
+        if (!byAd.ok) throw new Error(byAd.error);
+        const r = Rivals.results(byAd.data),
+          d = byDay.ok ? Rivals.results(byDay.data).ads : [];
+        c.res = {
+          at: Date.now(),
+          total: r.total,
+          ads: r.ads,
+          daily: d
+            .map((x) => ({ day: x.day, spend: x.spend, leads: x.leads }))
+            .sort((a, b) => (a.day < b.day ? -1 : 1)),
+        };
+      }
+    } catch (e) {
+      c.res = { error: e.message || "Meta didn’t answer." };
+    }
+    save();
+    competeBusy = "";
+    if (onStage("compete")) viewCompete();
+  }
+
   const VIEWS = {
     feed: viewFeed,
     script: viewScript,
@@ -7037,6 +7506,7 @@
     calendar: viewCalendar,
     analytics: viewAnalytics,
     carousels: viewCarousels,
+    compete: viewCompete,
   };
 
   /* ---------- dialogs ---------- */

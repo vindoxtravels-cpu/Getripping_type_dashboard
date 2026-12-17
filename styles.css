@@ -4424,3 +4424,205 @@ html {
   margin: 10px 0;
   font-size: 13px;
 }
+
+/* ---------- Compete ---------- */
+.kpis.cmp .rank {
+  font-size: 34px;
+  font-weight: 760;
+  letter-spacing: -0.03em;
+  background: var(--grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.kpis.cmp .rank small {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--muted);
+  -webkit-text-fill-color: var(--muted);
+}
+.kpis.cmp .rank.na {
+  color: var(--faint);
+  -webkit-text-fill-color: var(--faint);
+}
+.kpis.cmp .vs {
+  color: var(--muted);
+  font-size: 14px;
+}
+.kpi .v .plain {
+  color: #fff;
+}
+.cnote {
+  margin-bottom: 18px;
+}
+.cmpt {
+  margin-bottom: 18px;
+}
+.tscroll {
+  overflow-x: auto;
+}
+.ctable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.ctable th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--faint);
+  font-size: 12px;
+  padding: 0 10px 10px;
+  white-space: nowrap;
+}
+.ctable th button {
+  color: inherit;
+  font-size: 12px;
+}
+.ctable th button.on {
+  color: var(--ink);
+}
+.ctable td {
+  padding: 10px;
+  border-top: 1px solid var(--line);
+  vertical-align: middle;
+}
+.ctable td.num {
+  white-space: nowrap;
+  position: relative;
+  font-variant-numeric: tabular-nums;
+}
+.ctable td.num > span {
+  position: relative;
+  z-index: 1;
+}
+.ctable td.sorted {
+  font-weight: 650;
+}
+.ctable .cbar {
+  position: absolute;
+  left: 6px;
+  bottom: 5px;
+  height: 3px;
+  max-width: calc(100% - 12px);
+  border-radius: 3px;
+  background: var(--grad);
+  opacity: 0.8;
+}
+.ctable td.pl {
+  color: var(--faint);
+  width: 28px;
+}
+.ctable td.who small,
+.ctable td.who a {
+  color: var(--muted);
+}
+.ctable td.who .err {
+  color: var(--red);
+}
+.ctable tr.me td {
+  background: rgba(139, 92, 246, 0.1);
+}
+.ctable tr.me td:first-child {
+  border-radius: 10px 0 0 10px;
+}
+.ctable tr.me td:last-child {
+  border-radius: 0 10px 10px 0;
+}
+.ctable .wk {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+}
+.ctable .wk.up {
+  color: var(--green);
+}
+.ctable .wk.down {
+  color: var(--red);
+}
+.ctable td.visits input {
+  width: 84px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  text-align: right;
+}
+.ctable td.act {
+  width: 40px;
+}
+.chip.tiny {
+  padding: 1px 8px;
+  font-size: 11px;
+}
+.cmpgrid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.rvadd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.rvadd input:not([type="checkbox"]) {
+  flex: 1 1 180px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--glass);
+}
+.srcs {
+  padding-left: 18px;
+  margin-bottom: 12px;
+}
+.srcs li {
+  margin-bottom: 6px;
+}
+.days {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  height: 170px;
+  margin-bottom: 10px;
+}
+.day {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+}
+.day .bars {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  gap: 3px;
+  align-items: flex-end;
+  justify-content: center;
+}
+.day .bars i,
+.key {
+  display: inline-block;
+  width: 10px;
+  border-radius: 4px 4px 0 0;
+}
+.day .bars i {
+  min-height: 2px;
+}
+.sp {
+  background: var(--violet);
+}
+.ld {
+  background: var(--amber);
+}
+.key {
+  height: 10px;
+  border-radius: 3px;
+  margin: 0 3px 0 8px;
+}
+@media (max-width: 900px) {
+  .cmpgrid {
+    grid-template-columns: 1fr;
+  }
+}

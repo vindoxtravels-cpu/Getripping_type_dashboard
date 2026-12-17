@@ -34,6 +34,17 @@
     "TWITTER_CREATION_OF_A_POST",
   ]);
 
+  /* Read-only tools for the Compete page: public Instagram numbers and Meta Ad Library counts for other accounts
+   * (ScrapeCreators on Composio's instant account, billed to your Composio wallet at about $0.001 a call), and your
+   * own Meta ad results. Nothing here can change an ad, a budget or a post. */
+  const MARKET = new Set([
+    "SCRAPECREATORS_GET_INSTAGRAM_PROFILE",
+    "SCRAPECREATORS_LIST_INSTAGRAM_USER_POSTS",
+    "SCRAPECREATORS_LIST_FACEBOOK_COMPANY_ADS",
+    "METAADS_GET_AD_ACCOUNTS",
+    "METAADS_GET_INSIGHTS",
+  ]);
+
   class IGError extends Error {
     constructor(m, info) {
       super(m);
@@ -584,7 +595,7 @@
     };
   }
   /** Runs several read-only Instagram tools in one request. Resolves [{ ok, data, error }] in the same order. */
-  async function runMany(calls, account, allow) {
+  async function runMany(calls, account, allow, why) {
     calls.forEach((c) => {
       if (!(allow || READ_ONLY).has(c.tool))
         throw new IGError("That tool is not allowed: " + c.tool);
@@ -598,9 +609,11 @@
       ),
       sync_response_to_workbench: false,
       memory: {},
-      thought: allow
-        ? "Publish the finished video"
-        : "Read Instagram insights for the dashboard",
+      thought:
+        why ||
+        (allow
+          ? "Publish the finished video"
+          : "Read Instagram insights for the dashboard"),
     });
     const body = out.data || out;
     let results = body.results || [];
@@ -881,6 +894,33 @@
       activeId = accounts.keys().next().value || null;
     saveActive();
     return list();
+  }
+  /** Your Meta Ads connections in Composio, for the Compete page's results. [{ id, alias }] */
+  async function adsConnections() {
+    if (!tokens)
+      throw new IGError("Sign in with Composio first.", { needsLogin: true });
+    const out = await callTool("COMPOSIO_SEARCH_TOOLS", {
+      queries: [{ use_case: "Read Meta ads insights for my ad account" }],
+      session: { generate_id: true },
+    });
+    const body = out.data || out,
+      st = (body.toolkit_connection_statuses || []).find(
+        (t) => String(t.toolkit).toLowerCase() === "metaads",
+      );
+    return ((st && st.accounts) || [])
+      .filter((a) => !a.status || String(a.status).toUpperCase() === "ACTIVE")
+      .map((a) => ({ id: a.id, alias: a.alias || "" }));
+  }
+  /** A link that connects Meta Ads to your Composio account. */
+  async function linkAds() {
+    const url = findUrl(
+      await callTool("COMPOSIO_MANAGE_CONNECTIONS", { toolkits: ["metaads"] }),
+    );
+    if (!url)
+      throw new IGError(
+        "Meta Ads is already connected, or Composio gave no link. Press Refresh.",
+      );
+    return url;
   }
   /** A link that connects Instagram to your Composio account (Instagram's own sign-in). */
   async function link() {
@@ -1327,6 +1367,15 @@
       return callTool(name, args);
     },
     exec: (calls, account) => runMany(calls, account, WRITE),
+    read: (calls, account) =>
+      runMany(
+        calls,
+        account,
+        MARKET,
+        "Read public competitor numbers and my own Meta ad results",
+      ),
+    adsConnections,
+    linkAds,
     uploadFile,
     session: () => composioSession,
     uploadCode,
