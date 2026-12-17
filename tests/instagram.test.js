@@ -670,6 +670,50 @@ const IG = window.IG;
     IG.list().length === 1 && IG.activeId() === "instagram_x",
   );
   const again2 = await IG.sync();
+  let blocked = "";
+  try {
+    await IG.read([{ tool: "METAADS_UPDATE_AD", args: {} }], "x");
+  } catch (e) {
+    blocked = e.message;
+  }
+  check(
+    "the Compete page cannot run a tool that changes ads",
+    /not allowed/.test(blocked),
+    blocked,
+  );
+  blocked = "";
+  try {
+    await IG.read([{ tool: "INSTAGRAM_POST_IG_USER_MEDIA", args: {} }], "x");
+  } catch (e) {
+    blocked = e.message;
+  }
+  check(
+    "the Compete page cannot publish",
+    /not allowed/.test(blocked),
+    blocked,
+  );
+  const nBefore = calls.length;
+  await IG.read(
+    [
+      {
+        tool: "SCRAPECREATORS_GET_INSTAGRAM_PROFILE",
+        args: { handle: "atlys" },
+      },
+    ],
+    "instagram_x",
+  );
+  check(
+    "public competitor numbers go through the same Composio call",
+    calls
+      .slice(nBefore)
+      .some(
+        (c) =>
+          c.tools &&
+          c.tools[0] === "SCRAPECREATORS_GET_INSTAGRAM_PROFILE" &&
+          c.accounts[0] === "instagram_x",
+      ),
+    JSON.stringify(calls.slice(nBefore)),
+  );
   check(
     "a removed account stays removed after checking again",
     again2.length === 1 && IG.setup().hiddenCount === 1,

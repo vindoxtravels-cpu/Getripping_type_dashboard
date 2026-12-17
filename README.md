@@ -1,6 +1,6 @@
 # VVISA Studio
 
-A short-video workflow in six steps: **Discover → Scripts → Studio → Calendar → Insights → Remix**.
+A short-video workflow in six steps: **Discover → Scripts → Studio → Calendar → Insights → Remix**, plus **Compete**, a weekly view of your accounts next to your competitors and what your Meta ads brought in.
 It imports scripts from reel links, makes real animated video files in your browser, reads real numbers from one or many Instagram accounts, and learns which styles earn more.
 
 No build step. Start the **helper**, which serves the app and switches on Sign in with Claude and free Edge voices:
@@ -35,6 +35,7 @@ Everything you create is stored in the browser (`localStorage`). On a phone, use
 | **Calendar** | Week view. Schedule a video, mark it posted, then link it to its live reel so Studio learns from the result.                                                                      |
 | **Insights** | Live numbers from one or many Instagram accounts, compared with the previous period, plus carousels and what your best hooks have in common.                                      |
 | **Remix**    | The best posted video becomes a carousel (PNG export, 1080×1350) and a batch of new hooks.                                                                                        |
+| **Compete**  | Your Instagram and Meta ads ranked against your competitors, week by week, and your own Meta ad spend, leads and cost per lead.                                                    |
 
 ## Import a script from a reel (Claude watches it)
 
@@ -316,12 +317,25 @@ There is nothing to set up for posting: no R2 bucket and no keys. Posting is sep
 
 A reference video is turned into a script of its lines, not a summary. For a video file with no helper, Studio listens to the speech in the browser first (the same model as auto captions). In the Cartoon humour format the prompt asks for the jokes beat by beat, with the setup as the hook and the punchline last. Run `node tests/reference_script.test.js`.
 
+## Compete: competitors and ad results
+
+**Competitors** lists your own Instagram accounts and a set of competitors, each with followers, posts a week, engagement (average likes and comments per recent post, as a share of followers), average views, active Meta ads in India and site visits. The cards on top show your place on each number, and the table ranks everyone by the column you pick, with the change since the last week you refreshed (the last 12 weeks are kept in this browser).
+
+- **Refresh** reads the numbers through Composio's ScrapeCreators tools on its instant account (no extra sign-in), billed to your Composio wallet at about $0.001 a call: two calls per Instagram account and one per Facebook Page, so about $0.03 for the starting list. The page shows the cost before you press it.
+- **Where each number comes from**: followers from the Instagram profile; posts a week, engagement and views from the latest 12 posts (posts older than 30 days are left out; when every post on that page is from the last few days, posts a week is estimated from how they are spread and marked ~); active ads from the Meta Ad Library (one page holds 30, so 30 means "30 or more"). Site visits have no free source, so you type them in (for example from Similarweb).
+- **Add a competitor** takes a name, an Instagram handle or link, and a Facebook Page id or Ad Library link. **This is me** marks one of your own accounts.
+
+**Your ad results** reads your own Meta ad account through Composio's Meta Ads connection: spend, impressions, clicks, leads, WhatsApp chats and cost per lead for each ad over the last 7, 14 or 30 days, cheapest lead first, and spend and leads day by day. It only reads (`METAADS_GET_AD_ACCOUNTS`, `METAADS_GET_INSIGHTS`); it never changes an ad or a budget. If Meta Ads isn't connected in Composio yet, the page shows a button that opens Composio's own connect page.
+
+Both tabs use the same read-only allow-list in `instagram.js` (`IG.read`), and the logic (parsing, ranking, weeks, cost) is in `rivals.js`, tested in `tests/rivals.test.js`.
+
 ## Files
 
 - `index.html`, `styles.css`: the interface
 - `app.js`: the six screens, dialogs and app logic
 - `video.js`: the video engine (scene planner, animated renderer, effects, recorder, beat synthesizer)
 - `instagram.js`: Composio sign-in (OAuth with PKCE) and the Instagram client
+- `rivals.js`: the Compete page's logic: the starting competitor list, reading ScrapeCreators and Meta Ads replies, weekly numbers, ranking and cost
 - `dayplan.js`: the Day plan style (grid paper, day counter, tracker, its sounds and the music ducking under the voice)
 - `templates.js`: the ready-made templates. `indic.js`: Indian scripts to English letters. `compress.js`: the video compressor
 - `captions.js`: auto captions (Whisper in the browser, word times snapped to the sound). `cloud.js`: videos from links, Dropbox, Drive, GitHub. `refstyle.js`: measures a reference video's editing style. `vendor/transformers.min.js`: the speech library, served from the site itself
